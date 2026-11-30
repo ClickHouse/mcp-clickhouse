@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- The `run_query` description and the README now warn that a trailing `FORMAT` clause always fails, and that a top-level `SETTINGS` clause fails with code 164 in read-only mode. Query behavior is unchanged. ([#273](https://github.com/ClickHouse/mcp-clickhouse/issues/273))
+- The `run_query` description and the README now warn that a trailing `FORMAT` clause always fails, and that with `readonly=1`, the default, a `SETTINGS` clause fails with code 164 or is ignored. Query behavior is unchanged. ([#273](https://github.com/ClickHouse/mcp-clickhouse/issues/273))
 
 ## 0.8.0 - 2026-11-30
 
