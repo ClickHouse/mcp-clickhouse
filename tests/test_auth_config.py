@@ -1072,6 +1072,7 @@ _KEYCLOAK_REALM_URL = "https://kc.example.com/realms/r"
 def _set_keycloak_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_REALM_URL", _KEYCLOAK_REALM_URL)
     monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_BASE_URL", "https://mcp.example.com")
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE", "mcp-clickhouse")
 
 
 def _record_keycloak_kwargs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1114,7 +1115,7 @@ def test_legacy_keycloak_empty_scopes_restore_provider_default(
     assert provider.kwargs["required_scopes"] == ["openid"]
 
 
-@pytest.mark.parametrize("required_field", ["realm_url", "base_url"])
+@pytest.mark.parametrize("required_field", ["realm_url", "base_url", "audience"])
 @pytest.mark.parametrize("configured_value", [None, ""])
 def test_legacy_keycloak_names_missing_required_field(
     monkeypatch: pytest.MonkeyPatch,
@@ -1142,7 +1143,6 @@ def test_documented_keycloak_environment_constructs_real_provider(
 ):
     _clear_auth_env(monkeypatch)
     _set_keycloak_env(monkeypatch)
-    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE", "mcp-clickhouse")
 
     provider = _load_fastmcp_auth_provider(_KEYCLOAK_PROVIDER_PATH)
 

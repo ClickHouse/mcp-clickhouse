@@ -200,7 +200,11 @@ _AUTH_REQUIRED_FIELDS = {
         "client_id",
         "client_secret",
     ),
-    "fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider": ("realm_url", "base_url"),
+    "fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider": (
+        "realm_url",
+        "base_url",
+        "audience",
+    ),
 }
 _AUTH_INT_FIELDS = frozenset({"timeout_seconds"})
 _AUTH_INT_ADAPTER: TypeAdapter[int]

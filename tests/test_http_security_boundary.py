@@ -658,6 +658,7 @@ def test_keycloak_provider_from_environment_serves_discovery(monkeypatch: pytest
     )
     monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_REALM_URL", realm_url)
     monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_BASE_URL", "https://testserver")
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE", "mcp-clickhouse")
     monkeypatch.setenv("CLICKHOUSE_MCP_ALLOWED_HOSTS", "testserver")
     app = ClickHouseFastMCP("test").http_app(transport="http")
 

@@ -260,8 +260,8 @@ issuer check, so tokens issued for the app by any Entra tenant are accepted.
 
 mcp-clickhouse also configures `fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider`
 from the `FASTMCP_SERVER_AUTH_KEYCLOAK_` prefix. FastMCP 2 had no Keycloak provider.
-`REALM_URL` and `BASE_URL` are required. `REQUIRED_SCOPES` defaults to `openid`, also when
-it is set to an empty value. `AUDIENCE` takes one value or a JSON list.
+`REALM_URL`, `BASE_URL`, and `AUDIENCE` are required. `AUDIENCE` takes one value or a JSON
+list. `REQUIRED_SCOPES` defaults to `openid`, also when it is set to an empty value.
 
 ```bash
 export FASTMCP_SERVER_AUTH=fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider
@@ -275,9 +275,9 @@ protected resource metadata that names the realm as the authorization server, so
 clients can start the login on their own. It does not proxy the OAuth flow: clients
 register with Keycloak through dynamic client registration or use a pre-registered
 client. FastMCP requires Keycloak 26.6.0 or later for dynamic client registration with
-MCP clients. If you set `AUDIENCE`, the access tokens must carry one of the configured
-values in `aud`. Keycloak does not add a client's own ID to `aud` by default; an audience
-mapper does. Tokens must also carry every required scope, so if your access tokens do not
+MCP clients. Access tokens must carry one of the `AUDIENCE` values in `aud`. Keycloak does
+not add a client's own ID to `aud` by default, so add an Audience protocol mapper to the
+client. Tokens must also carry every required scope, so if your access tokens do not
 carry `openid` in their `scope` claim, set `REQUIRED_SCOPES` to scopes they do carry.
 
 Append the uppercase provider field name to the prefix. See the
