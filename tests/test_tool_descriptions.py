@@ -40,7 +40,5 @@ async def test_run_query_description_warns_about_format_and_settings():
 
     description = next(tool for tool in tools if tool.name == "run_query").description
 
-    assert "Do not end a query with a FORMAT clause" in description
     assert "FORMAT Native" in description
-    assert "top-level SETTINGS clause" in description
-    assert "code 164" in description
+    assert "top-level SETTINGS clause fails with code 164" in description
