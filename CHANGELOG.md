@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - A server-instruction hint to read `AGENTS.ROOT` through `run_query` when `list_databases` reveals an `AGENTS` database, before writing analytical SQL. This adds discovery guidance only; no automatic metadata queries or tool-result changes.
 - `FASTMCP_SERVER_AUTH_VERIFIERS` accepts tokens from additional FastMCP token verifiers alongside the `FASTMCP_SERVER_AUTH` provider, combined through FastMCP's `MultiAuth`. One HTTP endpoint can now serve, for example, an OAuth proxy for interactive clients and a JWT verifier for backend-issued tokens. The variable is rejected with the static token or auth-disabled modes and is not read from the working-directory `.env` fallback.
 - `fastmcp.server.auth.providers.azure.AzureJWTVerifier` can be configured from `FASTMCP_SERVER_AUTH_AZUREJWT_*` environment variables.
+- `fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider` can be configured from `FASTMCP_SERVER_AUTH_KEYCLOAK_*` environment variables. Previously the provider was built without arguments and startup failed with `Invalid FASTMCP_SERVER_AUTH configuration for provider ... (TypeError)`. `REALM_URL` and `BASE_URL` are required, and a missing one is named in the startup error. An empty `REQUIRED_SCOPES` falls back to the provider default `openid` instead of turning the scope check off. ([#272](https://github.com/ClickHouse/mcp-clickhouse/issues/272))
 
 ### Changed
 

@@ -10,6 +10,7 @@ import pytest
 from fastmcp.server.auth import AuthProvider, MultiAuth
 from fastmcp.server.auth.providers.azure import AzureJWTVerifier, AzureProvider
 from fastmcp.server.auth.providers.jwt import JWTVerifier
+from fastmcp.server.auth.providers.keycloak import KeycloakAuthProvider
 
 import mcp_clickhouse.auth as auth_module
 import mcp_clickhouse.mcp_server as mcp_server_module
@@ -40,6 +41,7 @@ _EXPECTED_LEGACY_AUTH_PROVIDER_PATHS = {
     "fastmcp.server.auth.providers.google.GoogleProvider",
     "fastmcp.server.auth.providers.introspection.IntrospectionTokenVerifier",
     "fastmcp.server.auth.providers.jwt.JWTVerifier",
+    "fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider",
     "fastmcp.server.auth.providers.oci.OCIProvider",
     "fastmcp.server.auth.providers.scalekit.ScalekitProvider",
     "fastmcp.server.auth.providers.supabase.SupabaseProvider",
@@ -716,6 +718,29 @@ def test_legacy_redirect_uri_value_rejects_non_list_json(value):
     assert value not in str(exc_info.value)
 
 
+_STRING_OR_LIST_FIELDS = pytest.mark.parametrize(
+    ("provider_path", "field_name", "env_name"),
+    [
+        (
+            "fastmcp.server.auth.providers.jwt.JWTVerifier",
+            "issuer",
+            "FASTMCP_SERVER_AUTH_JWT_ISSUER",
+        ),
+        (
+            "fastmcp.server.auth.providers.jwt.JWTVerifier",
+            "audience",
+            "FASTMCP_SERVER_AUTH_JWT_AUDIENCE",
+        ),
+        (
+            "fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider",
+            "audience",
+            "FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE",
+        ),
+    ],
+)
+
+
+@_STRING_OR_LIST_FIELDS
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -725,27 +750,22 @@ def test_legacy_redirect_uri_value_rejects_non_list_json(value):
         ("null", None),
     ],
 )
-def test_legacy_jwt_issuer_value_conversion(value, expected):
+def test_legacy_string_or_list_value_conversion(
+    provider_path, field_name, env_name, value, expected
+):
     assert (
-        _parse_auth_provider_env_value(
-            "fastmcp.server.auth.providers.jwt.JWTVerifier",
-            "issuer",
-            "FASTMCP_SERVER_AUTH_JWT_ISSUER",
-            value,
-        )
+        _parse_auth_provider_env_value(provider_path, field_name, env_name, value)
         == expected
     )
 
 
+@_STRING_OR_LIST_FIELDS
 @pytest.mark.parametrize("value", ["true", "10", "{}", '["issuer", false]'])
-def test_legacy_jwt_issuer_rejects_non_string_json(value):
+def test_legacy_string_or_list_rejects_non_string_json(
+    provider_path, field_name, env_name, value
+):
     with pytest.raises(ValueError) as exc_info:
-        _parse_auth_provider_env_value(
-            "fastmcp.server.auth.providers.jwt.JWTVerifier",
-            "issuer",
-            "FASTMCP_SERVER_AUTH_JWT_ISSUER",
-            value,
-        )
+        _parse_auth_provider_env_value(provider_path, field_name, env_name, value)
 
     assert value not in str(exc_info.value)
 
@@ -777,7 +797,7 @@ def test_legacy_timeout_rejects_fractional_decimal_without_exposing_value():
 
 def test_legacy_auth_provider_map_matches_fastmcp4_signatures():
     assert set(_LEGACY_AUTH_PROVIDER_ENV) == _EXPECTED_LEGACY_AUTH_PROVIDER_PATHS
-    assert sum(len(fields) for _, fields in _LEGACY_AUTH_PROVIDER_ENV.values()) == 115
+    assert sum(len(fields) for _, fields in _LEGACY_AUTH_PROVIDER_ENV.values()) == 119
 
     for provider_path, (_, fields) in _LEGACY_AUTH_PROVIDER_ENV.items():
         module_name, _, class_name = provider_path.rpartition(".")
@@ -1043,6 +1063,96 @@ def test_legacy_introspection_rejects_empty_required_fields_without_values(
 
     assert required_field.upper() in str(exc_info.value)
     assert "secret-value" not in str(exc_info.value)
+
+
+_KEYCLOAK_PROVIDER_PATH = "fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider"
+_KEYCLOAK_REALM_URL = "https://kc.example.com/realms/r"
+
+
+def _set_keycloak_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_REALM_URL", _KEYCLOAK_REALM_URL)
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_BASE_URL", "https://mcp.example.com")
+
+
+def _record_keycloak_kwargs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        auth_module.importlib,
+        "import_module",
+        lambda _module_name: SimpleNamespace(KeycloakAuthProvider=RecordingAuthProvider),
+    )
+
+
+def test_legacy_keycloak_environment_maps_provider_fields(monkeypatch: pytest.MonkeyPatch):
+    _clear_auth_env(monkeypatch)
+    _record_keycloak_kwargs(monkeypatch)
+    _set_keycloak_env(monkeypatch)
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_REQUIRED_SCOPES", "openid mcp.read")
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE", '["mcp-clickhouse", "account"]')
+
+    provider = _load_fastmcp_auth_provider(_KEYCLOAK_PROVIDER_PATH)
+
+    assert provider.kwargs == {
+        "realm_url": _KEYCLOAK_REALM_URL,
+        "base_url": "https://mcp.example.com",
+        "required_scopes": ["openid", "mcp.read"],
+        "audience": ["mcp-clickhouse", "account"],
+    }
+
+
+@pytest.mark.parametrize("configured_scopes", ["", "[]", "null"])
+def test_legacy_keycloak_empty_scopes_restore_provider_default(
+    monkeypatch: pytest.MonkeyPatch,
+    configured_scopes,
+):
+    _clear_auth_env(monkeypatch)
+    _record_keycloak_kwargs(monkeypatch)
+    _set_keycloak_env(monkeypatch)
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_REQUIRED_SCOPES", configured_scopes)
+
+    provider = _load_fastmcp_auth_provider(_KEYCLOAK_PROVIDER_PATH)
+
+    assert provider.kwargs["required_scopes"] == ["openid"]
+
+
+@pytest.mark.parametrize("required_field", ["realm_url", "base_url"])
+@pytest.mark.parametrize("configured_value", [None, ""])
+def test_legacy_keycloak_names_missing_required_field(
+    monkeypatch: pytest.MonkeyPatch,
+    required_field,
+    configured_value,
+):
+    _clear_auth_env(monkeypatch)
+    _set_keycloak_env(monkeypatch)
+    env_name = f"FASTMCP_SERVER_AUTH_KEYCLOAK_{required_field.upper()}"
+    if configured_value is None:
+        monkeypatch.delenv(env_name)
+    else:
+        monkeypatch.setenv(env_name, configured_value)
+
+    with pytest.raises(ValueError) as exc_info:
+        _load_fastmcp_auth_provider(_KEYCLOAK_PROVIDER_PATH)
+
+    assert str(exc_info.value) == (
+        f"{env_name} is required for FastMCP auth provider {_KEYCLOAK_PROVIDER_PATH}"
+    )
+
+
+def test_documented_keycloak_environment_constructs_real_provider(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _clear_auth_env(monkeypatch)
+    _set_keycloak_env(monkeypatch)
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE", "mcp-clickhouse")
+
+    provider = _load_fastmcp_auth_provider(_KEYCLOAK_PROVIDER_PATH)
+
+    assert isinstance(provider, KeycloakAuthProvider)
+    verifier = provider.token_verifier
+    assert isinstance(verifier, JWTVerifier)
+    assert verifier.jwks_uri == f"{_KEYCLOAK_REALM_URL}/protocol/openid-connect/certs"
+    assert verifier.issuer == _KEYCLOAK_REALM_URL
+    assert verifier.audience == "mcp-clickhouse"
+    assert verifier.required_scopes == ["openid"]
 
 
 def test_load_auth_provider_supports_no_arg_custom_provider(
