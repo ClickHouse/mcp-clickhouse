@@ -267,7 +267,7 @@ list. `REQUIRED_SCOPES` defaults to `openid`, also when it is set to an empty va
 export FASTMCP_SERVER_AUTH=fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider
 export FASTMCP_SERVER_AUTH_KEYCLOAK_REALM_URL="https://keycloak.example.com/realms/<realm>"
 export FASTMCP_SERVER_AUTH_KEYCLOAK_BASE_URL="https://mcp.example.com"
-export FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE="<client-id>"
+export FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE="https://mcp.example.com"
 ```
 
 The provider checks access tokens against the realm's signing keys and publishes
@@ -276,9 +276,13 @@ clients can start the login on their own. It does not proxy the OAuth flow: clie
 register with Keycloak through dynamic client registration or use a pre-registered
 client. FastMCP requires Keycloak 26.6.0 or later for dynamic client registration with
 MCP clients. Access tokens must carry one of the `AUDIENCE` values in `aud`. Keycloak does
-not add a client's own ID to `aud` by default, so add an Audience protocol mapper to the
-client. Tokens must also carry every required scope, so if your access tokens do not
-carry `openid` in their `scope` claim, set `REQUIRED_SCOPES` to scopes they do carry.
+not add this server to `aud` by default. Set `AUDIENCE` to a fixed value that names this
+server, for example its `BASE_URL`, and add an Audience protocol mapper with that value as
+included custom audience to a client scope that the MCP clients get. For clients that
+register dynamically, make it a realm default client scope before they register. Do not
+use `account`, because Keycloak puts it in `aud` by default. Tokens must also carry every
+required scope, so if your access tokens do not carry `openid` in their `scope` claim, set
+`REQUIRED_SCOPES` to scopes they do carry.
 
 Append the uppercase provider field name to the prefix. See the
 [FastMCP docs](https://gofastmcp.com/servers/auth) for each provider's configuration
