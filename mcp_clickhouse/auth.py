@@ -139,6 +139,10 @@ _LEGACY_AUTH_PROVIDER_ENV: dict[str, tuple[str, tuple[str, ...]]] = {
             "base_url",
         ),
     ),
+    "fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider": (
+        "KEYCLOAK_",
+        ("realm_url", "base_url", "required_scopes", "audience"),
+    ),
     "fastmcp.server.auth.providers.oci.OCIProvider": (
         "OCI_",
         (
@@ -184,6 +188,24 @@ _LEGACY_AUTH_PROVIDER_ENV: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 _AUTH_SCOPE_FIELDS = frozenset({"required_scopes", "additional_authorize_scopes"})
 _AUTH_JSON_LIST_FIELDS = frozenset({"allowed_client_redirect_uris"})
+# Fields that take one string or a JSON list of strings.
+_AUTH_STRING_OR_LIST_FIELDS = {
+    "fastmcp.server.auth.providers.jwt.JWTVerifier": frozenset({"issuer", "audience"}),
+    "fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider": frozenset({"audience"}),
+}
+# Checked before construction so the error names the missing variable.
+_AUTH_REQUIRED_FIELDS = {
+    "fastmcp.server.auth.providers.introspection.IntrospectionTokenVerifier": (
+        "introspection_url",
+        "client_id",
+        "client_secret",
+    ),
+    "fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider": (
+        "realm_url",
+        "base_url",
+        "audience",
+    ),
+}
 _AUTH_INT_FIELDS = frozenset({"timeout_seconds"})
 _AUTH_INT_ADAPTER: TypeAdapter[int]
 _AUTH_VERIFIERS_ENV = "FASTMCP_SERVER_AUTH_VERIFIERS"
@@ -196,6 +218,7 @@ _LEGACY_AUTH_SCOPE_DEFAULTS = {
     "fastmcp.server.auth.providers.discord.DiscordProvider": ["identify"],
     "fastmcp.server.auth.providers.github.GitHubProvider": ["user"],
     "fastmcp.server.auth.providers.google.GoogleProvider": ["openid"],
+    "fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider": ["openid"],
     "fastmcp.server.auth.providers.oci.OCIProvider": ["openid"],
 }
 _LEGACY_ZERO_TIMEOUT_DEFAULTS = frozenset(
@@ -326,10 +349,7 @@ def _parse_auth_provider_env_value(
             ):
                 raise ValueError
             return parsed
-        if (
-            provider_path == "fastmcp.server.auth.providers.jwt.JWTVerifier"
-            and field_name in {"issuer", "audience"}
-        ):
+        if field_name in _AUTH_STRING_OR_LIST_FIELDS.get(provider_path, ()):
             try:
                 parsed = json.loads(value)
             except json.JSONDecodeError:
@@ -399,16 +419,13 @@ def _load_fastmcp_auth_provider(
         and kwargs.get("aws_region") == ""
     ):
         kwargs["aws_region"] = "eu-central-1"
-    if provider_path == (
-        "fastmcp.server.auth.providers.introspection.IntrospectionTokenVerifier"
-    ):
-        prefix = _LEGACY_AUTH_PROVIDER_ENV[provider_path][0]
-        for required_field in ("introspection_url", "client_id", "client_secret"):
-            if not kwargs.get(required_field):
-                env_name = f"FASTMCP_SERVER_AUTH_{prefix}{required_field.upper()}"
-                raise ValueError(
-                    f"{env_name} is required for FastMCP auth provider {provider_path}"
-                )
+    for required_field in _AUTH_REQUIRED_FIELDS.get(provider_path, ()):
+        if not kwargs.get(required_field):
+            prefix = _LEGACY_AUTH_PROVIDER_ENV[provider_path][0]
+            env_name = f"FASTMCP_SERVER_AUTH_{prefix}{required_field.upper()}"
+            raise ValueError(
+                f"{env_name} is required for FastMCP auth provider {provider_path}"
+            )
 
     if (
         provider_path == "fastmcp.server.auth.providers.supabase.SupabaseProvider"

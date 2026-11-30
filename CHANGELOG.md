@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- `fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider` can be configured from `FASTMCP_SERVER_AUTH_KEYCLOAK_*` environment variables. Previously the provider was built without arguments and startup failed with `Invalid FASTMCP_SERVER_AUTH configuration for provider ... (TypeError)`. `REALM_URL`, `BASE_URL`, and `AUDIENCE` are required, and a missing one is named in the startup error. An empty `REQUIRED_SCOPES` falls back to the provider default `openid` instead of turning the scope check off. ([#272](https://github.com/ClickHouse/mcp-clickhouse/issues/272))
+
 ## 0.8.0 - 2026-11-30
 
 ### Added
