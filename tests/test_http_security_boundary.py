@@ -650,6 +650,28 @@ def test_oauth_primary_keeps_scope_enforcement_and_discovery_with_additional_ver
     assert discovery.status_code == 200
 
 
+def test_keycloak_provider_from_environment_serves_discovery(monkeypatch: pytest.MonkeyPatch):
+    _clear_http_env(monkeypatch)
+    realm_url = "https://kc.example.com/realms/r"
+    monkeypatch.setenv(
+        "FASTMCP_SERVER_AUTH", "fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider"
+    )
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_REALM_URL", realm_url)
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_BASE_URL", "https://testserver")
+    monkeypatch.setenv("FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE", "mcp-clickhouse")
+    monkeypatch.setenv("CLICKHOUSE_MCP_ALLOWED_HOSTS", "testserver")
+    app = ClickHouseFastMCP("test").http_app(transport="http")
+
+    with TestClient(app, base_url="https://testserver") as client:
+        unauthorized = client.post("/mcp", json=_INITIALIZE_REQUEST, headers=_MCP_HEADERS)
+        discovery = client.get("/.well-known/oauth-protected-resource/mcp")
+
+    assert unauthorized.status_code == 401
+    assert "resource_metadata=" in unauthorized.headers["www-authenticate"]
+    assert discovery.status_code == 200
+    assert discovery.json()["authorization_servers"] == [realm_url]
+
+
 def test_oauth_cannot_reuse_temporary_static_provider(monkeypatch: pytest.MonkeyPatch):
     _clear_http_env(monkeypatch)
     server = ClickHouseFastMCP("test")

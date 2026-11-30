@@ -32,6 +32,7 @@ integers and booleans keep their JSON types.
   * Input: `query` (string): The SQL query to execute.
   * Optional input: `params` (object): Named values for ClickHouse `{name:Type}` placeholders. See [Query parameters](#query-parameters).
   * Queries run in read-only mode by default (`CLICKHOUSE_ALLOW_WRITE_ACCESS=false`), but writes can be enabled explicitly if needed.
+  * Do not end a query with a `FORMAT` clause. The tool appends `FORMAT Native`, so a second one is a syntax error. With `readonly=1`, the default, a `SETTINGS` clause fails with code 164 (`Cannot modify '<setting>' setting in readonly mode`) or, in a subquery, has no effect.
   * `DESCRIBE (<query>)` and `EXPLAIN ESTIMATE <query>` run here too and are optional ways to inspect a query's result schema or its estimated reads. See [Checking a query before running it](#checking-a-query-before-running-it).
   * Set `CLICKHOUSE_MCP_MAX_RESULT_BYTES` to bound the returned JSON data. A truncated response contains only complete rows and explicitly sets `truncated: true`; filter or aggregate in SQL before drawing conclusions from it.
 
@@ -279,6 +280,32 @@ mcp-clickhouse also configures `fastmcp.server.auth.providers.azure.AzureJWTVeri
 from the `FASTMCP_SERVER_AUTH_AZUREJWT_` prefix. FastMCP 2 had no environment contract
 for this verifier. A `TENANT_ID` of `common`, `organizations`, or `consumers` skips the
 issuer check, so tokens issued for the app by any Entra tenant are accepted.
+
+mcp-clickhouse also configures `fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider`
+from the `FASTMCP_SERVER_AUTH_KEYCLOAK_` prefix. FastMCP 2 had no Keycloak provider.
+`REALM_URL`, `BASE_URL`, and `AUDIENCE` are required. `AUDIENCE` takes one value or a JSON
+list. `REQUIRED_SCOPES` defaults to `openid`, also when it is set to an empty value.
+
+```bash
+export FASTMCP_SERVER_AUTH=fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider
+export FASTMCP_SERVER_AUTH_KEYCLOAK_REALM_URL="https://keycloak.example.com/realms/<realm>"
+export FASTMCP_SERVER_AUTH_KEYCLOAK_BASE_URL="https://mcp.example.com"
+export FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE="https://mcp.example.com"
+```
+
+The provider checks access tokens against the realm's signing keys and publishes
+protected resource metadata that names the realm as the authorization server, so MCP
+clients can start the login on their own. It does not proxy the OAuth flow: clients
+register with Keycloak through dynamic client registration or use a pre-registered
+client. FastMCP requires Keycloak 26.6.0 or later for dynamic client registration with
+MCP clients. Access tokens must carry one of the `AUDIENCE` values in `aud`. Keycloak does
+not add this server to `aud` by default. Set `AUDIENCE` to a fixed value that names this
+server, for example its `BASE_URL`, and add an Audience protocol mapper with that value as
+included custom audience to a client scope that the MCP clients get. For clients that
+register dynamically, make it a realm default client scope before they register. Do not
+use `account`, because Keycloak puts it in `aud` by default. Tokens must also carry every
+required scope, so if your access tokens do not carry `openid` in their `scope` claim, set
+`REQUIRED_SCOPES` to scopes they do carry.
 
 Append the uppercase provider field name to the prefix. See the
 [FastMCP docs](https://gofastmcp.com/servers/auth) for each provider's configuration
