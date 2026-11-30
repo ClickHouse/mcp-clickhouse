@@ -233,20 +233,19 @@ class _Queries:
                 if state.cancelled:
                     raise ToolError("Query cancelled before execution")
             if max_result_bytes:
-                with client.query_row_block_stream(
-                    query, parameters=params, settings=query_settings
-                ) as stream:
-                    result = _serialize_limited_query_result(
-                        stream.source.column_names,
-                        (row for block in stream for row in block),
-                        max_result_bytes,
-                    )
-                    logger.info(
-                        "Query %s returned %d JSON bytes with a result limit",
-                        query_id,
-                        len(result.encode("utf-8")),
+                if query.lower().strip().startswith("select __connect_version__"):
+                    res = client.query(query, parameters=params, settings=query_settings)
+                    result, _ = _serialize_limited_query_result(
+                        res.column_names, res.result_rows, max_result_bytes
                     )
                     return result
+                context = client.create_query_context(
+                    query=query, parameters=params, settings=query_settings
+                )
+                if not context.is_command:
+                    return self._execute_limited_query(
+                        client, context, query_id, max_result_bytes
+                    )
             res = client.query(query, parameters=params, settings=query_settings)
             logger.info(f"Query {query_id} returned {len(res.result_rows)} rows")
             return _serialize_tool_result({"columns": res.column_names, "rows": res.result_rows})
@@ -262,6 +261,24 @@ class _Queries:
             self._remove_active_query(query_id, state)
             if entry is not None:
                 self.clients._release_client_entry(entry)
+
+    def _execute_limited_query(self, client, context, query_id: str, max_result_bytes: int) -> str:
+        """Stream a result within the byte budget and KILL the query if it stops early."""
+        with client.query_row_block_stream(context=context) as stream:
+            # Closing the stream reads the rest of the response unless the query is killed.
+            try:
+                result, truncated = _serialize_limited_query_result(
+                    stream.source.column_names,
+                    (row for block in stream for row in block),
+                    max_result_bytes,
+                )
+            except ValueError:
+                self._cancel_query_with_bounded_wait(query_id)
+                raise
+            if truncated:
+                self._cancel_query_with_bounded_wait(query_id)
+        logger.info("Query %s returned, truncated=%s", query_id, truncated)
+        return result
 
     def _cancel_query(self, query_id: str):
         """Issue KILL QUERY on the ClickHouse server for a timed-out query.
@@ -293,9 +310,17 @@ class _Queries:
                 return
 
             logger.info("Cancelling query %s via KILL QUERY", safe_id)
-            client.command(
-                f"KILL QUERY WHERE query_id = {format_query_value(safe_id)}"
-            )
+            kill_sql = f"KILL QUERY WHERE query_id = {format_query_value(safe_id)}"
+            if "session_id" in client.params:
+                # The query's session is locked until the query ends.
+                kill_settings = {
+                    "session_id": str(uuid.uuid4()),
+                    "session_check": 0,
+                    "session_timeout": 0,
+                }
+                client.command(kill_sql, settings=kill_settings)
+            else:
+                client.command(kill_sql)
             logger.info("Successfully cancelled query %s", safe_id)
         except Exception as e:
             logger.warning("Failed to cancel query %s: %s", safe_id, e)

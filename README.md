@@ -34,7 +34,7 @@ integers and booleans keep their JSON types.
   * Queries run in read-only mode by default (`CLICKHOUSE_ALLOW_WRITE_ACCESS=false`), but writes can be enabled explicitly if needed.
   * Do not end a query with a `FORMAT` clause. The tool appends `FORMAT Native`, so a second one is a syntax error. With `readonly=1`, the default, a `SETTINGS` clause fails with code 164 (`Cannot modify '<setting>' setting in readonly mode`) or, in a subquery, has no effect.
   * `DESCRIBE (<query>)` and `EXPLAIN ESTIMATE <query>` run here too and are optional ways to inspect a query's result schema or its estimated reads. See [Checking a query before running it](#checking-a-query-before-running-it).
-  * Set `CLICKHOUSE_MCP_MAX_RESULT_BYTES` to bound the returned JSON data. A truncated response contains only complete rows and explicitly sets `truncated: true`; filter or aggregate in SQL before drawing conclusions from it.
+  * Set `CLICKHOUSE_MCP_MAX_RESULT_BYTES` to cap the size of the returned JSON. See [Query result byte limits](#query-result-byte-limits).
 
 * `list_databases`
   * List all databases on your ClickHouse cluster.
@@ -54,24 +54,27 @@ integers and booleans keep their JSON types.
 
 #### Query result byte limits
 
-`CLICKHOUSE_MCP_MAX_RESULT_BYTES=1048576` limits the JSON data string returned by
-ClickHouse-backed `run_query` to 1 MiB. The default `0` keeps unlimited results
-and the existing query path. Positive limits use streaming with the original SQL,
-bound parameters, read-only settings, and query cancellation.
+`CLICKHOUSE_MCP_MAX_RESULT_BYTES=1048576` caps the JSON string that `run_query`
+returns at 1 MiB of UTF-8, including column names and the truncation fields. It is
+a budget on that string, not on bytes sent over the wire. The default `0` means
+no limit.
 
-The byte budget covers the UTF-8 JSON data string: column names, escaped values,
-exact-integer strings, and truncation metadata. Complete results retain the
-`columns`/`rows` shape. On overflow, the response contains a prefix of complete
-rows plus `"truncated": true` and `"max_result_bytes": <configured limit>`.
-A single oversized row can produce an empty prefix. A budget below the size of
-the column schema and required metadata produces a tool error.
+A result within the limit keeps the usual `columns`/`rows` shape. A larger result
+returns the leading complete rows plus `"truncated": true` and
+`"max_result_bytes": <limit>`. If the first row alone is too big, `rows` is empty.
+If the column names and truncation fields do not fit, the call fails with an
+error. A truncated result does not show whether the rest of the query would have
+failed.
 
-The stream closes on completion, truncation, or error. The driver can decode a
-full block, including an oversized row, before the limit is reached. ClickHouse
-may continue work after the HTTP response closes. ClickHouse limits and the MCP
-query timeout govern server resources and execution time. Valid settings are `0`
-or integers of at least `27` bytes, the size of an empty query result. Invalid
-values are rejected before the query acquires a database client.
+On truncation the MCP server sends `KILL QUERY` to stop the rest of the transfer.
+This is best effort. If the KILL fails, or the server or a proxy has already
+buffered the data, the rest of the response is still read and discarded.
+
+Peak memory is not bounded by the limit. The driver decodes a full block at a
+time, and one large value can need several times its size while it is decoded
+and encoded. Commands such as `CREATE` or `SET` are not limited. When ClickHouse
+tools are enabled, the server refuses to start unless the value is `0` or at
+least `27`, the size of an empty result.
 
 #### Agents Schema discovery
 
@@ -970,10 +973,9 @@ These variables control the MCP process itself, including transport, authenticat
   * Default: `"10"`
   * Increase if your workload requires many concurrent tool calls
   * Metadata tools use a separate pool with `min(4, CLICKHOUSE_MCP_MAX_WORKERS)` threads so schema discovery cannot delay queries
-* `CLICKHOUSE_MCP_MAX_RESULT_BYTES`: UTF-8 byte budget for the JSON data string returned by `run_query`
-  * Default: `"0"` (unlimited)
-  * Set a positive integer to stream a bounded prefix of complete rows, with explicit truncation metadata
-  * Example: `"1048576"` sets a 1 MiB budget; see [Query result byte limits](#query-result-byte-limits)
+* `CLICKHOUSE_MCP_MAX_RESULT_BYTES`: Maximum UTF-8 bytes of JSON returned by `run_query`
+  * Default: `"0"` (no limit)
+  * Larger results return leading complete rows with `"truncated": true`. See [Query result byte limits](#query-result-byte-limits)
 * `CLICKHOUSE_MCP_AUTH_TOKEN`: Static bearer token for HTTP/SSE transports
   * Default: None
   * One of `CLICKHOUSE_MCP_AUTH_TOKEN`, `FASTMCP_SERVER_AUTH`, or `CLICKHOUSE_MCP_AUTH_DISABLED=true` is **required** for HTTP/SSE transports

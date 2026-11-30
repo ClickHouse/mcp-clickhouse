@@ -1,7 +1,7 @@
 """JSON encoding for MCP tool results."""
 
 import json
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Iterable, Optional, Sequence, Tuple
 
 import simplejson
 
@@ -84,12 +84,11 @@ else:
 
 def _serialize_limited_query_result(
     columns: Sequence[str], rows: Iterable[Any], max_bytes: int
-) -> str:
+) -> Tuple[str, bool]:
     """Encode complete rows within a JSON byte budget, stopping at the first overflow.
 
-    Complete results keep the existing shape. A truncated result reserves space for
-    its marker, dropping previously accepted rows if necessary. Only the encoded
-    prefix is retained; the caller owns and closes the database stream.
+    Returns the JSON text and whether it was truncated. A truncated result reserves
+    space for its marker, dropping previously accepted rows if necessary.
     """
     prefix = '{"columns": ' + _serialize_tool_result(columns) + ', "rows": ['
     suffix = "]}"
@@ -120,8 +119,8 @@ def _serialize_limited_query_result(
                     "CLICKHOUSE_MCP_MAX_RESULT_BYTES is too small for columns and "
                     "the truncation marker; select fewer columns or increase the limit"
                 )
-            return prefix + ", ".join(encoded_rows) + truncated_suffix
+            return prefix + ", ".join(encoded_rows) + truncated_suffix, True
         encoded_rows.append(encoded)
         row_sizes.append(row_size)
         content_size += additional
-    return prefix + ", ".join(encoded_rows) + suffix
+    return prefix + ", ".join(encoded_rows) + suffix, False

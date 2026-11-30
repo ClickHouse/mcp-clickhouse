@@ -8,13 +8,13 @@ All notable changes to this project will be documented in this file.
 - The `run_query` description and the README now warn that a trailing `FORMAT` clause always fails, and that with `readonly=1`, the default, a `SETTINGS` clause fails with code 164 or is ignored. Query behavior is unchanged. ([#273](https://github.com/ClickHouse/mcp-clickhouse/issues/273))
 
 ### Added
+- `CLICKHOUSE_MCP_MAX_RESULT_BYTES` sets a byte budget for the JSON string returned by `run_query`. A larger result returns the leading complete rows with `"truncated": true` and `"max_result_bytes"`, and the server sends a best-effort `KILL QUERY` for the rest. The default `0` keeps results unlimited. ([#223](https://github.com/ClickHouse/mcp-clickhouse/issues/223))
 - `fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider` can be configured from `FASTMCP_SERVER_AUTH_KEYCLOAK_*` environment variables. Previously the provider was built without arguments and startup failed with `Invalid FASTMCP_SERVER_AUTH configuration for provider ... (TypeError)`. `REALM_URL`, `BASE_URL`, and `AUDIENCE` are required, and a missing one is named in the startup error. An empty `REQUIRED_SCOPES` falls back to the provider default `openid` instead of turning the scope check off. ([#272](https://github.com/ClickHouse/mcp-clickhouse/issues/272))
 
 ## 0.8.0 - 2026-11-30
 
 ### Added
 
-- Optional `CLICKHOUSE_MCP_MAX_RESULT_BYTES` bounds the UTF-8 JSON data returned by `run_query`. Positive limits use streaming and return complete rows with an explicit truncation marker on overflow; `0` keeps the existing unlimited behavior.
 - Python 3.15 support, with locked dependencies and CI coverage. The `chdb` extra skips installing chDB on Python 3.15. chDB remains supported on Python 3.10 through 3.14.
 - A server-instruction hint to read `AGENTS.ROOT` through `run_query` when `list_databases` reveals an `AGENTS` database, before writing analytical SQL. This adds discovery guidance only; no automatic metadata queries or tool-result changes.
 - `FASTMCP_SERVER_AUTH_VERIFIERS` accepts tokens from additional FastMCP token verifiers alongside the `FASTMCP_SERVER_AUTH` provider, combined through FastMCP's `MultiAuth`. One HTTP endpoint can now serve, for example, an OAuth proxy for interactive clients and a JWT verifier for backend-issued tokens. The variable is rejected with the static token or auth-disabled modes and is not read from the working-directory `.env` fallback.

@@ -142,8 +142,6 @@ if os.getenv("CLICKHOUSE_ENABLED", "true").lower() == "true":
             name="run_query",
             description=(
                 "Execute SQL queries in ClickHouse. Queries run in read-only mode by default. "
-                "A configured result byte limit may return only a prefix of complete rows, "
-                "marked truncated=true. Use SQL filtering or aggregation for a complete answer. "
                 "Bind optional params by name with {name:Type} placeholders, such as "
                 "{name:String} or {vector:Array(Float32)}. Values may be JSON scalars, nulls, "
                 "or arrays. Pass exact large integers as decimal strings. JSON lists and "
@@ -169,6 +167,12 @@ if os.getenv("CLICKHOUSE_ENABLED", "true").lower() == "true":
                 "parts, rows and marks read from MergeTree family tables, which is not run "
                 "time and not result size. Neither runs the query body, though analysis can "
                 "execute scalar subqueries."
+                + (
+                    " Results over the configured byte limit return a prefix of complete rows "
+                    "marked truncated=true. Filter or aggregate in SQL for a complete answer."
+                    if get_mcp_config().max_result_bytes
+                    else ""
+                )
             ),
         )
     )
