@@ -70,6 +70,10 @@ On truncation the MCP server sends `KILL QUERY` to stop the rest of the transfer
 This is best effort. If the KILL fails, or the server or a proxy has already
 buffered the data, the rest of the response is still read and discarded.
 
+`KILL QUERY` needs `SELECT ON system.processes`. Without that grant ClickHouse
+denies the KILL, and reading the rest of a large result can run past
+`CLICKHOUSE_MCP_QUERY_TIMEOUT`, so the call times out instead of returning rows.
+
 Peak memory is not bounded by the limit. The driver decodes a full block at a
 time, and one large value can need several times its size while it is decoded
 and encoded. Commands such as `CREATE` or `SET` are not limited. When ClickHouse
@@ -543,7 +547,10 @@ For write mode, give the MCP server a dedicated ClickHouse user with only the pr
 ```sql
 CREATE USER mcp_agent IDENTIFIED BY '...';
 GRANT SELECT, INSERT, CREATE TABLE, ALTER ADD COLUMN ON mydb.* TO mcp_agent;
+GRANT SELECT ON system.processes TO mcp_agent;
 ```
+
+The `system.processes` grant lets the server cancel the user's queries on timeout and on result truncation.
 
 Data-changing operations that require privileges outside these grants fail server-side with `ACCESS_DENIED`, regardless of MCP flags. The server settings `max_table_size_to_drop` and `max_partition_size_to_drop` can also cap blast radius if pinned with settings constraints.
 
@@ -967,7 +974,7 @@ These variables control the MCP process itself, including transport, authenticat
 * `CLICKHOUSE_MCP_QUERY_TIMEOUT`: Timeout in seconds for query tool calls
   * Default: `"30"`
   * Increase this if you see `Query timed out after ...` errors for heavy queries
-  * When a query times out, the server attempts to cancel it with `KILL QUERY`
+  * When a query times out, the server attempts to cancel it with `KILL QUERY`, which needs `SELECT ON system.processes`
   * Unless `CLICKHOUSE_SEND_RECEIVE_TIMEOUT` is explicitly set, the HTTP read timeout is capped at this value plus five seconds
 * `CLICKHOUSE_MCP_MAX_WORKERS`: Maximum number of concurrent query worker threads
   * Default: `"10"`

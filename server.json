@@ -115,6 +115,13 @@
           "format": "number",
           "default": "10",
           "isRequired": false
+        },
+        {
+          "name": "CLICKHOUSE_MCP_MAX_RESULT_BYTES",
+          "description": "Maximum UTF-8 bytes of JSON returned by run_query, 0 for no limit",
+          "format": "number",
+          "default": "0",
+          "isRequired": false
         }
       ]
     },
@@ -220,6 +227,13 @@
           "description": "Maximum query worker thread pool size",
           "format": "number",
           "default": "10",
+          "isRequired": false
+        },
+        {
+          "name": "CLICKHOUSE_MCP_MAX_RESULT_BYTES",
+          "description": "Maximum UTF-8 bytes of JSON returned by run_query, 0 for no limit",
+          "format": "number",
+          "default": "0",
           "isRequired": false
         }
       ]

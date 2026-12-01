@@ -84,6 +84,7 @@ def test_warns_on_dangerous_privilege(caplog, grant, privilege):
         "GRANT SELECT, INSERT ON d.* TO u",
         # The README least-privilege recipe must not trigger the advisory.
         "GRANT SELECT, INSERT, CREATE TABLE, ALTER ADD COLUMN ON d.* TO u",
+        "GRANT SELECT ON system.processes TO u",
     ],
 )
 def test_no_warning_for_scoped_grants(caplog, grant):
