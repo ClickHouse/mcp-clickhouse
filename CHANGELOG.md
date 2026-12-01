@@ -8,7 +8,11 @@ All notable changes to this project will be documented in this file.
 - The `run_query` description and the README now warn that a trailing `FORMAT` clause always fails, and that with `readonly=1`, the default, a `SETTINGS` clause fails with code 164 or is ignored. Query behavior is unchanged. ([#273](https://github.com/ClickHouse/mcp-clickhouse/issues/273))
 
 ### Added
+- `CLICKHOUSE_MCP_MAX_RESULT_BYTES` sets a byte budget for the JSON string returned by `run_query`. A larger result returns the leading complete rows with `"truncated": true` and `"max_result_bytes"`, and the server sends a best-effort `KILL QUERY` for the rest. The default `0` keeps results unlimited. ([#223](https://github.com/ClickHouse/mcp-clickhouse/issues/223))
 - `fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider` can be configured from `FASTMCP_SERVER_AUTH_KEYCLOAK_*` environment variables. Previously the provider was built without arguments and startup failed with `Invalid FASTMCP_SERVER_AUTH configuration for provider ... (TypeError)`. `REALM_URL`, `BASE_URL`, and `AUDIENCE` are required, and a missing one is named in the startup error. An empty `REQUIRED_SCOPES` falls back to the provider default `openid` instead of turning the scope check off. ([#272](https://github.com/ClickHouse/mcp-clickhouse/issues/272))
+
+### Fixed
+- A `run_query` call that times out is now cancelled when request-scoped overrides set a ClickHouse `session_id`. The `KILL QUERY` runs in its own short-lived session. Previously the KILL failed because the session was busy, and the query kept running until the HTTP read timeout.
 
 ## 0.8.0 - 2026-11-30
 

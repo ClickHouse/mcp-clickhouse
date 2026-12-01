@@ -115,6 +115,7 @@ class TestCancelQuery:
     def test_cancel_issues_kill_query(self):
         """_cancel_query should issue KILL QUERY via the cached client."""
         mock_client = MagicMock()
+        mock_client.params = {}
         client_entry = _ClientCacheEntry(mock_client, 0)
         query_id = str(uuid.uuid4())
 
@@ -130,6 +131,33 @@ class TestCancelQuery:
         )
         with _queries.active_queries_lock:
             assert _queries.active_queries[query_id].cancelled is True
+
+    @pytest.mark.parametrize("session_id", ["query-session", 0, None])
+    def test_cancel_uses_a_fresh_session_for_a_session_client(self, session_id):
+        """KILL QUERY must not reuse the busy session of the query it kills."""
+        mock_client = MagicMock()
+        mock_client.params = {"session_id": session_id}
+        client_entry = _ClientCacheEntry(mock_client, 0)
+        query_id = str(uuid.uuid4())
+        with _queries.active_queries_lock:
+            _queries.active_queries[query_id] = _ActiveQueryState(
+                "SELECT sleep(60)", client_entry=client_entry
+            )
+
+        _queries._cancel_query(query_id)
+
+        call = mock_client.command.call_args
+        assert call.args == (f"KILL QUERY WHERE query_id = '{query_id}'",)
+        assert call.kwargs.keys() == {"settings"}
+        kill_session = call.kwargs["settings"]["session_id"]
+        assert kill_session != "query-session"
+        assert str(uuid.UUID(kill_session)) == kill_session
+        assert call.kwargs["settings"] == {
+            "session_id": kill_session,
+            "session_check": 0,
+            "session_timeout": 0,
+        }
+        mock_client.set_client_setting.assert_not_called()
 
     def test_cancel_noop_for_completed_query(self):
         """_cancel_query should be a no-op if the query already completed."""
@@ -167,6 +195,7 @@ class TestCancelQuery:
     @pytest.mark.parametrize("retired_before_cancel", [False, True])
     def test_cancel_retains_client_until_kill_finishes(self, retired_before_cancel):
         client = MagicMock()
+        client.params = {}
         entry = _ClientCacheEntry(client, 0, active_users=1)
         query_id = str(uuid.uuid4())
         with _clickhouse_clients.lock:
@@ -209,6 +238,7 @@ class TestCancelQuery:
     @patch("mcp_clickhouse.queries.format_query_value", return_value="'bound-id'")
     def test_cancel_formats_uuid_as_query_value(self, mock_format_query_value):
         mock_client = MagicMock()
+        mock_client.params = {}
         client_entry = _ClientCacheEntry(mock_client, 0)
         query_id = str(uuid.uuid4())
         with _queries.active_queries_lock:
@@ -291,7 +321,7 @@ class TestRunQueryTimeout:
             patch("mcp_clickhouse.clients._resolve_client_config", return_value={}),
             patch(
                 "mcp_clickhouse.queries.get_mcp_config",
-                return_value=SimpleNamespace(query_timeout=0.02),
+                return_value=SimpleNamespace(max_result_bytes=0, query_timeout=0.02),
             ),
             patch(
                 "mcp_clickhouse.mcp_server._queries.clients._acquire_clickhouse_client",
@@ -332,8 +362,9 @@ class TestRunQueryTimeout:
             release_validation.wait(timeout=0.5)
 
         def timeout_config():
-            assert validation_started.wait(timeout=1)
-            return SimpleNamespace(query_timeout=0.02)
+            if threading.current_thread() is threading.main_thread():
+                assert validation_started.wait(timeout=1)
+            return SimpleNamespace(max_result_bytes=0, query_timeout=0.02)
 
         with (
             patch("mcp_clickhouse.clients._resolve_client_config", return_value={}),
@@ -388,7 +419,7 @@ class TestRunQueryTimeout:
             patch("mcp_clickhouse.clients._resolve_client_config", return_value={}),
             patch(
                 "mcp_clickhouse.queries.get_mcp_config",
-                return_value=SimpleNamespace(query_timeout=0.02),
+                return_value=SimpleNamespace(max_result_bytes=0, query_timeout=0.02),
             ),
             patch(
                 "mcp_clickhouse.mcp_server._queries.clients._acquire_clickhouse_client",
@@ -429,7 +460,7 @@ class TestRunQueryTimeout:
             patch("mcp_clickhouse.clients._resolve_client_config", return_value={}),
             patch(
                 "mcp_clickhouse.queries.get_mcp_config",
-                return_value=SimpleNamespace(query_timeout=0.02),
+                return_value=SimpleNamespace(max_result_bytes=0, query_timeout=0.02),
             ),
             pytest.raises(ToolError, match="timed out"),
         ):
@@ -447,7 +478,7 @@ class TestRunQueryTimeout:
             patch("mcp_clickhouse.clients._resolve_client_config", return_value={}),
             patch(
                 "mcp_clickhouse.queries.get_mcp_config",
-                return_value=SimpleNamespace(query_timeout=0.01),
+                return_value=SimpleNamespace(max_result_bytes=0, query_timeout=0.01),
             ),
             patch("mcp_clickhouse.mcp_server._queries._cancel_query_async") as cancel_query,
         ):
@@ -468,7 +499,7 @@ class TestRunQueryTimeout:
             patch("mcp_clickhouse.clients._resolve_client_config", return_value={}),
             patch(
                 "mcp_clickhouse.queries.get_mcp_config",
-                return_value=SimpleNamespace(query_timeout=30),
+                return_value=SimpleNamespace(max_result_bytes=0, query_timeout=30),
             ),
             patch("mcp_clickhouse.mcp_server._queries._cancel_query_async") as cancel_query,
         ):
@@ -526,7 +557,7 @@ class TestRunQueryTimeout:
             ),
             patch(
                 "mcp_clickhouse.queries.get_mcp_config",
-                return_value=SimpleNamespace(query_timeout=0.01),
+                return_value=SimpleNamespace(max_result_bytes=0, query_timeout=0.01),
             ),
             patch("mcp_clickhouse.mcp_server._queries._cancel_query", side_effect=slow_cancel),
             patch("mcp_clickhouse.queries._QUERY_CANCELLATION_WAIT_SECONDS", 0.08),

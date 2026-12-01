@@ -167,6 +167,12 @@ if os.getenv("CLICKHOUSE_ENABLED", "true").lower() == "true":
                 "parts, rows and marks read from MergeTree family tables, which is not run "
                 "time and not result size. Neither runs the query body, though analysis can "
                 "execute scalar subqueries."
+                + (
+                    " Results over the configured byte limit return a prefix of complete rows "
+                    "marked truncated=true. Filter or aggregate in SQL for a complete answer."
+                    if get_mcp_config().max_result_bytes
+                    else ""
+                )
             ),
         )
     )

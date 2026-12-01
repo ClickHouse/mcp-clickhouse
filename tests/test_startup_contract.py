@@ -252,6 +252,30 @@ def test_selected_dotenv_configures_initial_executors_and_http_auth(isolated_pac
     )
 
 
+@pytest.mark.parametrize(
+    "limit,outcome", [("0", "absent"), ("4096", "present"), ("26", "rejected"), ("bad", "rejected")]
+)
+def test_result_byte_limit_sets_description_and_fails_at_startup(isolated_package, limit, outcome):
+    _run_python(
+        isolated_package,
+        f"""
+        import asyncio
+        import importlib
+
+        try:
+            server = importlib.import_module("mcp_clickhouse.mcp_server")
+        except ValueError as exc:
+            assert "{outcome}" == "rejected", exc
+            assert "CLICKHOUSE_MCP_MAX_RESULT_BYTES" in str(exc)
+        else:
+            assert "{outcome}" != "rejected"
+            tool = asyncio.run(server.mcp.get_tool("run_query"))
+            assert ("truncated=true" in tool.description) == ("{outcome}" == "present")
+        """,
+        env={"CLICKHOUSE_ENABLED": "true", "CLICKHOUSE_MCP_MAX_RESULT_BYTES": limit},
+    )
+
+
 @pytest.mark.parametrize("entrypoint", ["package", "file", "package-file", "file-file"])
 def test_entrypoint_keeps_independent_executor_and_chdb_ownership(isolated_package, entrypoint):
     source_root, _ = isolated_package
@@ -481,6 +505,7 @@ def test_entrypoint_keeps_independent_clickhouse_owners(isolated_package, entryp
         class Connection:
             server_version = "test"
             server_settings = {}
+            params = {}
 
             def __init__(self, **config):
                 self.config = config

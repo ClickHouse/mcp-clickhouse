@@ -34,6 +34,7 @@ integers and booleans keep their JSON types.
   * Queries run in read-only mode by default (`CLICKHOUSE_ALLOW_WRITE_ACCESS=false`), but writes can be enabled explicitly if needed.
   * Do not end a query with a `FORMAT` clause. The tool appends `FORMAT Native`, so a second one is a syntax error. With `readonly=1`, the default, a `SETTINGS` clause fails with code 164 (`Cannot modify '<setting>' setting in readonly mode`) or, in a subquery, has no effect.
   * `DESCRIBE (<query>)` and `EXPLAIN ESTIMATE <query>` run here too and are optional ways to inspect a query's result schema or its estimated reads. See [Checking a query before running it](#checking-a-query-before-running-it).
+  * Set `CLICKHOUSE_MCP_MAX_RESULT_BYTES` to cap the size of the returned JSON. See [Query result byte limits](#query-result-byte-limits).
 
 * `list_databases`
   * List all databases on your ClickHouse cluster.
@@ -50,6 +51,34 @@ integers and booleans keep their JSON types.
     * `tables`: Array of table objects for the current page.
     * `next_page_token`: Pass this single-use value back before it expires to fetch the next page, or `null` when there are no more tables.
     * `total_tables`: Total count of tables that match the supplied filters.
+
+#### Query result byte limits
+
+`CLICKHOUSE_MCP_MAX_RESULT_BYTES=1048576` caps the JSON string that `run_query`
+returns at 1 MiB of UTF-8, including column names and the truncation fields. It is
+a budget on that string, not on bytes sent over the wire. The default `0` means
+no limit.
+
+A result within the limit keeps the usual `columns`/`rows` shape. A larger result
+returns the leading complete rows plus `"truncated": true` and
+`"max_result_bytes": <limit>`. If the first row alone is too big, `rows` is empty.
+If the column names and truncation fields do not fit, the call fails with an
+error. A truncated result does not show whether the rest of the query would have
+failed.
+
+On truncation the MCP server sends `KILL QUERY` to stop the rest of the transfer.
+This is best effort. If the KILL fails, or the server or a proxy has already
+buffered the data, the rest of the response is still read and discarded.
+
+`KILL QUERY` needs `SELECT ON system.processes`. Without that grant ClickHouse
+denies the KILL, and reading the rest of a large result can run past
+`CLICKHOUSE_MCP_QUERY_TIMEOUT`, so the call times out instead of returning rows.
+
+Peak memory is not bounded by the limit. The driver decodes a full block at a
+time, and one large value can need several times its size while it is decoded
+and encoded. Commands such as `CREATE` or `SET` are not limited. When ClickHouse
+tools are enabled, the server refuses to start unless the value is `0` or at
+least `27`, the size of an empty result.
 
 #### Agents Schema discovery
 
@@ -518,7 +547,10 @@ For write mode, give the MCP server a dedicated ClickHouse user with only the pr
 ```sql
 CREATE USER mcp_agent IDENTIFIED BY '...';
 GRANT SELECT, INSERT, CREATE TABLE, ALTER ADD COLUMN ON mydb.* TO mcp_agent;
+GRANT SELECT ON system.processes TO mcp_agent;
 ```
+
+The `system.processes` grant lets the server cancel the user's queries on timeout and on result truncation.
 
 Data-changing operations that require privileges outside these grants fail server-side with `ACCESS_DENIED`, regardless of MCP flags. The server settings `max_table_size_to_drop` and `max_partition_size_to_drop` can also cap blast radius if pinned with settings constraints.
 
@@ -942,12 +974,15 @@ These variables control the MCP process itself, including transport, authenticat
 * `CLICKHOUSE_MCP_QUERY_TIMEOUT`: Timeout in seconds for query tool calls
   * Default: `"30"`
   * Increase this if you see `Query timed out after ...` errors for heavy queries
-  * When a query times out, the server attempts to cancel it with `KILL QUERY`
+  * When a query times out, the server attempts to cancel it with `KILL QUERY`, which needs `SELECT ON system.processes`
   * Unless `CLICKHOUSE_SEND_RECEIVE_TIMEOUT` is explicitly set, the HTTP read timeout is capped at this value plus five seconds
 * `CLICKHOUSE_MCP_MAX_WORKERS`: Maximum number of concurrent query worker threads
   * Default: `"10"`
   * Increase if your workload requires many concurrent tool calls
   * Metadata tools use a separate pool with `min(4, CLICKHOUSE_MCP_MAX_WORKERS)` threads so schema discovery cannot delay queries
+* `CLICKHOUSE_MCP_MAX_RESULT_BYTES`: Maximum UTF-8 bytes of JSON returned by `run_query`
+  * Default: `"0"` (no limit)
+  * Larger results return leading complete rows with `"truncated": true`. See [Query result byte limits](#query-result-byte-limits)
 * `CLICKHOUSE_MCP_AUTH_TOKEN`: Static bearer token for HTTP/SSE transports
   * Default: None
   * One of `CLICKHOUSE_MCP_AUTH_TOKEN`, `FASTMCP_SERVER_AUTH`, or `CLICKHOUSE_MCP_AUTH_DISABLED=true` is **required** for HTTP/SSE transports
