@@ -1,66 +1,43 @@
-import asyncio
+"""Assemble the default server and preserve package compatibility exports."""
+
 import atexit
-import concurrent.futures
-import json
 import logging
 import os
-import re
-import uuid
-from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional
+from importlib.metadata import PackageNotFoundError, version as package_version
 
-import clickhouse_connect
-from cachetools import TTLCache
-from clickhouse_connect.driver.binding import format_query_value
-from dotenv import load_dotenv
-from fastmcp import FastMCP
-from fastmcp.exceptions import ToolError
 from fastmcp.prompts import Prompt
-from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
-from fastmcp.server.dependencies import get_context
 from fastmcp.tools import Tool
-from mcp.types import ToolAnnotations
-from starlette.requests import Request
-from starlette.responses import PlainTextResponse
 
-from mcp_clickhouse.chdb_prompt import CHDB_PROMPT
-from mcp_clickhouse.mcp_env import TransportType, get_chdb_config, get_config, get_mcp_config
+from mcp_clickhouse import clients
+from mcp_clickhouse.auth import _initialize_auth_parser, _load_default_dotenv
+from mcp_clickhouse.chdb_backend import _ChDBBackend, chdb_initial_prompt as chdb_initial_prompt
+from mcp_clickhouse.clients import CLIENT_CONFIG_OVERRIDES_KEY as CLIENT_CONFIG_OVERRIDES_KEY
+from mcp_clickhouse.executors import _Executors
+from mcp_clickhouse.health import _Health
+from mcp_clickhouse.mcp_env import (
+    get_chdb_config,
+    get_mcp_config,
+)
+from mcp_clickhouse.metadata import (
+    _Metadata,
+    fetch_table_names_from_system as fetch_table_names_from_system,
+    get_paginated_table_data as get_paginated_table_data,
+)
+from mcp_clickhouse.queries import _Queries
+from mcp_clickhouse.skills_advisor import CLICKHOUSE_SERVER_INSTRUCTIONS
+from mcp_clickhouse.transport import ClickHouseFastMCP as ClickHouseFastMCP
 
 
-@dataclass
-class Column:
-    database: str
-    table: str
-    name: str
-    column_type: str
-    default_kind: Optional[str]
-    default_expression: Optional[str]
-    comment: Optional[str]
-
-
-@dataclass
-class Table:
-    database: str
-    name: str
-    engine: str
-    create_table_query: str
-    dependencies_database: str
-    dependencies_table: str
-    engine_full: str
-    sorting_key: str
-    primary_key: str
-    total_rows: int
-    total_bytes: int
-    total_bytes_uncompressed: int
-    parts: int
-    active_parts: int
-    total_marks: int
-    comment: Optional[str] = None
-    columns: List[Column] = field(default_factory=list)
+def _get_mcp_server_version() -> str:
+    """Return the installed package version or an explicit unknown marker."""
+    try:
+        return package_version("mcp-clickhouse")
+    except PackageNotFoundError:
+        return "unknown"
 
 
 MCP_SERVER_NAME = "mcp-clickhouse"
-CLIENT_CONFIG_OVERRIDES_KEY = "clickhouse_client_config_overrides"
+MCP_SERVER_VERSION = _get_mcp_server_version()
 
 # Configure logging
 logging.basicConfig(
@@ -68,733 +45,58 @@ logging.basicConfig(
 )
 logger = logging.getLogger(MCP_SERVER_NAME)
 
-QUERY_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=10)
-atexit.register(lambda: QUERY_EXECUTOR.shutdown(wait=True))
+_load_default_dotenv()
 
-load_dotenv()
+_executors = _Executors(get_mcp_config().max_workers)
 
-_HTTP_TRANSPORTS = (TransportType.HTTP.value, TransportType.SSE.value)
+_clickhouse_clients = clients._ClickHouseClients()
 
+_queries = _Queries(_executors, _clickhouse_clients)
 
-def _resolve_auth(mcp_config) -> Dict[str, Any]:
-    """Resolve FastMCP auth kwargs for the current transport.
+_health = _Health(_executors, _clickhouse_clients)
 
-    An empty return dict omits the `auth` kwarg so FastMCP auto-detects its
-    provider from FASTMCP_SERVER_AUTH / FASTMCP_SERVER_AUTH_* env vars.
-    Returning {"auth": None} instead explicitly disables auth.
-    """
-    if mcp_config.server_transport not in _HTTP_TRANSPORTS:
-        return {}
+_initialize_auth_parser()
 
-    configured = {
-        "CLICKHOUSE_MCP_AUTH_DISABLED": mcp_config.auth_disabled,
-        "CLICKHOUSE_MCP_AUTH_TOKEN": bool(mcp_config.auth_token),
-        "FASTMCP_SERVER_AUTH": bool(os.getenv("FASTMCP_SERVER_AUTH")),
-    }
-    active = [name for name, is_set in configured.items() if is_set]
+mcp = ClickHouseFastMCP(
+    name=MCP_SERVER_NAME,
+    version=MCP_SERVER_VERSION,
+    instructions=CLICKHOUSE_SERVER_INSTRUCTIONS,
+)
+_chdb_backend = _ChDBBackend(_executors)
 
-    if len(active) > 1:
-        raise ValueError(
-            "Multiple authentication modes configured for HTTP/SSE transport: "
-            f"{', '.join(active)}. These are mutually exclusive; unset all but one."
-        )
 
-    if not active:
-        raise ValueError(
-            "Authentication is required for HTTP/SSE transports. Configure exactly one of:\n"
-            "  - CLICKHOUSE_MCP_AUTH_TOKEN=<token>   (static bearer token)\n"
-            "  - FASTMCP_SERVER_AUTH=<class-path>    (FastMCP auth provider, full class path;\n"
-            "       e.g. fastmcp.server.auth.providers.azure.AzureProvider)\n"
-            "  - CLICKHOUSE_MCP_AUTH_DISABLED=true   (disables auth; development only)"
-        )
+_health.chdb_backend = _chdb_backend
+health_check = mcp.custom_route("/health", methods=["GET"])(_health.health_check)
 
-    if mcp_config.auth_disabled:
-        logger.warning("WARNING: MCP SERVER AUTHENTICATION IS DISABLED")
-        logger.warning("Only use this for local development/testing.")
-        logger.warning("DO NOT expose to networks.")
-        return {"auth": None}
 
-    if mcp_config.auth_token:
-        verifier = StaticTokenVerifier(
-            tokens={mcp_config.auth_token: {"client_id": "mcp-client", "scopes": []}},
-            required_scopes=[],
-        )
-        logger.info("Authentication enabled for HTTP/SSE transport (static bearer token)")
-        return {"auth": verifier}
+_metadata = _Metadata(_executors, _clickhouse_clients)
+list_databases = _metadata.list_databases
+list_databases_async = _metadata.list_databases_async
+table_pagination_cache = _metadata.table_pagination_cache
+create_page_token = _metadata.create_page_token
+list_tables = _metadata.list_tables
+list_tables_async = _metadata.list_tables_async
 
-    logger.info(
-        "Authentication delegated to FastMCP provider: %s", os.getenv("FASTMCP_SERVER_AUTH")
-    )
-    # Return empty kwargs so FastMCP auto-loads from FASTMCP_SERVER_AUTH_* env vars.
-    return {}
 
+run_query = _queries.run_query
+run_query_async = _queries.run_query_async
 
-mcp = FastMCP(name=MCP_SERVER_NAME, **_resolve_auth(get_mcp_config()))
-_chdb_client = None
-_chdb_error_message: Optional[str] = None
 
+create_clickhouse_client = _clickhouse_clients.create_clickhouse_client
 
-@mcp.custom_route("/health", methods=["GET"])
-async def health_check(request: Request) -> PlainTextResponse:
-    """Liveness probe. Intentionally unauthenticated and minimal.
 
-    Debug via server logs.
-    """
-    try:
-        # Check if ClickHouse is enabled by trying to create config
-        # If ClickHouse is disabled, this will succeed but connection will fail
-        clickhouse_enabled = os.getenv("CLICKHOUSE_ENABLED", "true").lower() == "true"
+def _shutdown():
+    # Drain every worker before closing the clients they may hold.
+    _executors.shutdown()
+    _clickhouse_clients._clear_client_cache()
 
-        if not clickhouse_enabled:
-            # If ClickHouse is disabled, check chDB status
-            chdb_config = get_chdb_config()
-            if chdb_config.enabled and _chdb_client is not None:
-                return PlainTextResponse("OK")
-            elif chdb_config.enabled and _chdb_error_message:
-                return PlainTextResponse(
-                    "ERROR. chDB initialization failed. Check server logs for details.",
-                    status_code=503,
-                )
-            else:
-                logger.error(
-                    "Health check failed: both CLICKHOUSE_ENABLED=false and CHDB_ENABLED=false"
-                )
-                return PlainTextResponse(
-                    "ERROR. Server misconfigured. Check server logs for details.",
-                    status_code=503,
-                )
 
-        # Try to create a client connection to verify ClickHouse connectivity
-        create_clickhouse_client()
-        return PlainTextResponse("OK")
-    except Exception:
-        # Log the underlying error server-side, but don't leak details over the wire.
-        logger.exception("Health check failed: ClickHouse connection error")
-        return PlainTextResponse(
-            "ERROR. ClickHouse connection failed. Check server logs for details.",
-            status_code=503,
-        )
+atexit.register(_shutdown)
 
 
-def result_to_table(query_columns, result) -> List[Table]:
-    return [Table(**dict(zip(query_columns, row))) for row in result]
-
-
-def result_to_column(query_columns, result) -> List[Column]:
-    return [Column(**dict(zip(query_columns, row))) for row in result]
-
-
-def _serialize_tool_result(obj: Any) -> str:
-    return json.dumps(obj, default=str)
-
-
-def list_databases() -> str:
-    """List available ClickHouse databases"""
-    logger.info("Listing all databases")
-    client = create_clickhouse_client()
-    result = client.command("SHOW DATABASES")
-
-    # Convert newline-separated string to list and trim whitespace
-    if isinstance(result, str):
-        databases = [db.strip() for db in result.strip().split("\n")]
-    else:
-        databases = [result]
-
-    logger.info(f"Found {len(databases)} databases")
-    return _serialize_tool_result(databases)
-
-
-# Store pagination state for list_tables with 1-hour expiry
-# Using TTLCache from cachetools to automatically expire entries after 1 hour
-table_pagination_cache: TTLCache = TTLCache(maxsize=100, ttl=3600)  # 3600 seconds = 1 hour
-
-
-def fetch_table_names_from_system(
-    client,
-    database: str,
-    like: Optional[str] = None,
-    not_like: Optional[str] = None,
-) -> List[str]:
-    """Get list of table names from system.tables.
-
-    Args:
-        client: ClickHouse client
-        database: Database name
-        like: Optional pattern to filter table names (LIKE)
-        not_like: Optional pattern to filter out table names (NOT LIKE)
-
-    Returns:
-        List of table names
-    """
-    query = f"SELECT name FROM system.tables WHERE database = {format_query_value(database)}"
-    if like:
-        query += f" AND name LIKE {format_query_value(like)}"
-
-    if not_like:
-        query += f" AND name NOT LIKE {format_query_value(not_like)}"
-
-    result = client.query(query)
-    table_names = [row[0] for row in result.result_rows]
-    return table_names
-
-
-def get_paginated_table_data(
-    client,
-    database: str,
-    table_names: List[str],
-    start_idx: int,
-    page_size: int,
-    include_detailed_columns: bool = True,
-) -> tuple[List[Table], int, bool]:
-    """Get detailed information for a page of tables.
-
-    Args:
-        client: ClickHouse client
-        database: Database name
-        table_names: List of all table names to paginate
-        start_idx: Starting index for pagination
-        page_size: Number of tables per page
-        include_detailed_columns: Whether to include detailed column metadata (default: True)
-
-    Returns:
-        Tuple of (list of Table objects, end index, has more pages)
-    """
-    end_idx = min(start_idx + page_size, len(table_names))
-    current_page_table_names = table_names[start_idx:end_idx]
-
-    if not current_page_table_names:
-        return [], end_idx, False
-
-    query = f"""
-        SELECT database, name, engine, create_table_query, dependencies_database,
-               dependencies_table, engine_full, sorting_key, primary_key, total_rows,
-               total_bytes, total_bytes_uncompressed, parts, active_parts, total_marks, comment
-        FROM system.tables
-        WHERE database = {format_query_value(database)}
-        AND name IN ({", ".join(format_query_value(name) for name in current_page_table_names)})
-    """
-
-    result = client.query(query)
-    tables = result_to_table(result.column_names, result.result_rows)
-
-    if include_detailed_columns:
-        for table in tables:
-            column_data_query = f"""
-                SELECT database, table, name, type AS column_type, default_kind, default_expression, comment
-                FROM system.columns
-                WHERE database = {format_query_value(database)}
-                AND table = {format_query_value(table.name)}
-            """
-            column_data_query_result = client.query(column_data_query)
-            table.columns = result_to_column(
-                column_data_query_result.column_names,
-                column_data_query_result.result_rows,
-            )
-    else:
-        for table in tables:
-            table.columns = []
-
-    return tables, end_idx, end_idx < len(table_names)
-
-
-def create_page_token(
-    database: str,
-    like: Optional[str],
-    not_like: Optional[str],
-    table_names: List[str],
-    end_idx: int,
-    include_detailed_columns: bool,
-) -> str:
-    """Create a new page token and store it in the cache.
-
-    Args:
-        database: Database name
-        like: LIKE pattern used to filter tables
-        not_like: NOT LIKE pattern used to filter tables
-        table_names: List of all table names
-        end_idx: Index to start from for the next page
-        include_detailed_columns: Whether to include detailed column metadata
-
-    Returns:
-        New page token
-    """
-    token = str(uuid.uuid4())
-    table_pagination_cache[token] = {
-        "database": database,
-        "like": like,
-        "not_like": not_like,
-        "table_names": table_names,
-        "start_idx": end_idx,
-        "include_detailed_columns": include_detailed_columns,
-    }
-    return token
-
-
-def list_tables(
-    database: str,
-    like: Optional[str] = None,
-    not_like: Optional[str] = None,
-    page_token: Optional[str] = None,
-    page_size: int = 50,
-    include_detailed_columns: bool = True,
-) -> str:
-    """List available ClickHouse tables in a database, including schema, comment,
-    row count, and column count.
-
-    Args:
-        database: The database to list tables from
-        like: Optional LIKE pattern to filter table names
-        not_like: Optional NOT LIKE pattern to exclude table names
-        page_token: Token for pagination, obtained from a previous call
-        page_size: Number of tables to return per page (default: 50)
-        include_detailed_columns: Whether to include detailed column metadata (default: True).
-            When False, the columns array will be empty but create_table_query still contains
-            all column information. This reduces payload size for large schemas.
-
-    Returns:
-        A JSON-encoded string of an object containing:
-        - tables: List of table information (as dictionaries)
-        - next_page_token: Token for the next page, or None if no more pages
-        - total_tables: Total number of tables matching the filters
-    """
-    logger.info(
-        "Listing tables in database '%s' with like=%s, not_like=%s, "
-        "page_token=%s, page_size=%s, include_detailed_columns=%s",
-        database,
-        like,
-        not_like,
-        page_token,
-        page_size,
-        include_detailed_columns,
-    )
-    client = create_clickhouse_client()
-
-    if page_token and page_token in table_pagination_cache:
-        cached_state = table_pagination_cache[page_token]
-        cached_include_detailed = cached_state.get("include_detailed_columns", True)
-
-        if (
-            cached_state["database"] != database
-            or cached_state["like"] != like
-            or cached_state["not_like"] != not_like
-            or cached_include_detailed != include_detailed_columns
-        ):
-            logger.warning(
-                "Page token %s is for a different database, filter, or metadata setting. "
-                "Ignoring token and starting from beginning.",
-                page_token,
-            )
-            page_token = None
-        else:
-            table_names = cached_state["table_names"]
-            start_idx = cached_state["start_idx"]
-
-            tables, end_idx, has_more = get_paginated_table_data(
-                client,
-                database,
-                table_names,
-                start_idx,
-                page_size,
-                include_detailed_columns,
-            )
-
-            next_page_token = None
-            if has_more:
-                next_page_token = create_page_token(
-                    database, like, not_like, table_names, end_idx, include_detailed_columns
-                )
-
-            del table_pagination_cache[page_token]
-
-            logger.info(
-                "Returned page with %s tables (total: %s), next_page_token=%s",
-                len(tables),
-                len(table_names),
-                next_page_token,
-            )
-            return _serialize_tool_result({
-                "tables": [asdict(table) for table in tables],
-                "next_page_token": next_page_token,
-                "total_tables": len(table_names),
-            })
-
-    table_names = fetch_table_names_from_system(client, database, like, not_like)
-
-    start_idx = 0
-    tables, end_idx, has_more = get_paginated_table_data(
-        client,
-        database,
-        table_names,
-        start_idx,
-        page_size,
-        include_detailed_columns,
-    )
-
-    next_page_token = None
-    if has_more:
-        next_page_token = create_page_token(
-            database, like, not_like, table_names, end_idx, include_detailed_columns
-        )
-
-    logger.info(
-        "Found %s tables, returning %s with next_page_token=%s",
-        len(table_names),
-        len(tables),
-        next_page_token,
-    )
-
-    return _serialize_tool_result({
-        "tables": [asdict(table) for table in tables],
-        "next_page_token": next_page_token,
-        "total_tables": len(table_names),
-    })
-
-
-def _validate_query_for_destructive_ops(query: str) -> None:
-    """Validate that destructive operations (DROP, TRUNCATE) are allowed.
-
-    Args:
-        query: The SQL query to validate
-
-    Raises:
-        ToolError: If the query contains destructive operations but CLICKHOUSE_ALLOW_DROP is not set
-    """
-    config = get_config()
-
-    # If writes are not enabled, skip this check (readonly mode will catch it anyway)
-    if not config.allow_write_access:
-        return
-
-    # If DROP is explicitly allowed, no validation needed
-    if config.allow_drop:
-        return
-
-    # Simple pattern matching for destructive operations
-    destructive_pattern = r"\b(DROP\s+(\S+\s+)*(TABLE|DATABASE|VIEW|DICTIONARY)|TRUNCATE\s+TABLE)\b"
-    if re.search(destructive_pattern, query, re.IGNORECASE):
-        raise ToolError(
-            "Destructive operations (DROP, TRUNCATE) are not allowed. "
-            "Set CLICKHOUSE_ALLOW_DROP=true to enable these operations. "
-            "This is a safety feature to prevent accidental data deletion."
-        )
-
-
-def execute_query(query: str) -> str:
-    client = create_clickhouse_client()
-    try:
-        _validate_query_for_destructive_ops(query)
-
-        query_settings = build_query_settings(client)
-        res = client.query(query, settings=query_settings)
-        logger.info(f"Query returned {len(res.result_rows)} rows")
-        return _serialize_tool_result({"columns": res.column_names, "rows": res.result_rows})
-    except ToolError:
-        raise
-    except Exception as err:
-        logger.error(f"Error executing query: {err}")
-        raise ToolError(f"Query execution failed: {str(err)}")
-
-
-def run_query(query: str) -> str:
-    """Execute a SQL query against ClickHouse.
-
-    Queries run in read-only mode by default. Set CLICKHOUSE_ALLOW_WRITE_ACCESS=true
-    to allow DDL and DML statements when your ClickHouse server permits them.
-    """
-    logger.info(f"Executing query: {query}")
-    try:
-        future = QUERY_EXECUTOR.submit(execute_query, query)
-        timeout_secs = get_mcp_config().query_timeout
-        try:
-            return future.result(timeout=timeout_secs)
-        except concurrent.futures.TimeoutError:
-            logger.warning(f"Query timed out after {timeout_secs} seconds: {query}")
-            future.cancel()
-            raise ToolError(f"Query timed out after {timeout_secs} seconds")
-    except ToolError:
-        raise
-    except Exception as e:
-        logger.error("Unexpected error in run_query: %s", str(e))
-        raise RuntimeError(f"Unexpected error during query execution: {str(e)}")
-
-
-async def run_query_async(query: str) -> str:
-    """Async MCP-facing wrapper for ClickHouse queries."""
-    logger.info(f"Executing query: {query}")
-    try:
-        future = QUERY_EXECUTOR.submit(execute_query, query)
-        timeout_secs = get_mcp_config().query_timeout
-        try:
-            return await asyncio.wait_for(
-                asyncio.wrap_future(future), timeout=timeout_secs
-            )
-        except asyncio.TimeoutError:
-            logger.warning(f"Query timed out after {timeout_secs} seconds: {query}")
-            future.cancel()
-            raise ToolError(f"Query timed out after {timeout_secs} seconds")
-    except ToolError:
-        raise
-    except Exception as e:
-        logger.error("Unexpected error in run_query_async: %s", str(e))
-        raise RuntimeError(f"Unexpected error during query execution: {str(e)}")
-
-
-def create_clickhouse_client():
-    client_config = get_config().get_client_config()
-
-    try:
-        ctx = get_context()
-        session_config_overrides = ctx.get_state(CLIENT_CONFIG_OVERRIDES_KEY)
-        if session_config_overrides and not isinstance(session_config_overrides, dict):
-            logger.warning(
-                f"{CLIENT_CONFIG_OVERRIDES_KEY} must be a dict, got {type(session_config_overrides).__name__}. Ignoring."
-            )
-        elif session_config_overrides:
-            logger.debug(
-                f"Applying session-specific ClickHouse client config overrides: {list(session_config_overrides.keys())}"
-            )
-            client_config.update(session_config_overrides)
-    except RuntimeError:
-        # If we're outside a request context, just proceed with the default config
-        pass
-
-    config_fields = [
-        f"secure={client_config['secure']}",
-        f"verify={client_config['verify']}",
-        f"connect_timeout={client_config['connect_timeout']}s",
-        f"send_receive_timeout={client_config['send_receive_timeout']}s",
-    ]
-    if "server_host_name" in client_config:
-        config_fields.append(f"server_host_name={client_config['server_host_name']}")
-    log_msg = (
-        f"Creating ClickHouse client connection to {client_config['host']}:{client_config['port']} "
-        f"as {client_config['username']} "
-        f"({', '.join(config_fields)})"
-    )
-    logger.info(log_msg)
-
-    try:
-        client = clickhouse_connect.get_client(**client_config)
-        # Test the connection
-        version = client.server_version
-        logger.info(f"Successfully connected to ClickHouse server version {version}")
-        return client
-    except Exception as e:
-        logger.error(f"Failed to connect to ClickHouse: {str(e)}")
-        raise
-
-
-def build_query_settings(client) -> dict[str, str]:
-    """Build query settings dict for ClickHouse queries.
-
-    Always returns a dict (possibly empty) to ensure consistent behavior.
-    """
-    readonly_setting = get_readonly_setting(client)
-    if readonly_setting is not None:
-        return {"readonly": readonly_setting}
-    return {}
-
-
-def get_readonly_setting(client) -> Optional[str]:
-    """Determine the readonly setting value for queries.
-
-    This implements the following logic:
-    1. If CLICKHOUSE_ALLOW_WRITE_ACCESS=true (writes enabled):
-       - Allow writes if server permits (server readonly=None or "0")
-       - Fall back to server's readonly setting if server enforces it
-       - Log a warning when falling back
-
-    2. If CLICKHOUSE_ALLOW_WRITE_ACCESS=false (default, read-only mode):
-       - Enforce readonly=1 if server allows writes
-       - Respect server's readonly setting if server enforces stricter mode
-
-    Returns:
-        "0" = writes allowed
-        "1" = read-only mode (allows SET of non-privileged settings)
-        "2" = strict read-only (server enforced; disallows SET)
-        None = use server default (shouldn't happen in practice)
-    """
-    config = get_config()
-    server_settings = getattr(client, "server_settings", {}) or {}
-    server_readonly = _normalize_readonly_value(server_settings.get("readonly"))
-
-    # Case 1: User wants write access (CLICKHOUSE_ALLOW_WRITE_ACCESS=true)
-    if config.allow_write_access:
-        if server_readonly in (None, "0"):
-            logger.info("Write mode enabled (CLICKHOUSE_ALLOW_WRITE_ACCESS=true)")
-            return "0"
-
-        # If server forbids writes, respect server configuration
-        logger.warning(
-            "CLICKHOUSE_ALLOW_WRITE_ACCESS=true but server enforces readonly=%s; "
-            "write operations will fail",
-            server_readonly,
-        )
-        return server_readonly
-
-    # Case 2: User wants read-only mode (CLICKHOUSE_ALLOW_WRITE_ACCESS=false, default)
-    if server_readonly in (None, "0"):
-        return "1"  # Enforce read-only since server allows writes
-
-    return server_readonly  # Server already enforces readonly, respect it
-
-
-def _normalize_readonly_value(value: Any) -> Optional[str]:
-    """Normalize ClickHouse readonly setting to a simple string.
-
-    The clickhouse_connect library represents settings as objects with a .value attribute.
-    This function extracts the actual value for our logic.
-
-    Args:
-        value: The readonly setting value from ClickHouse server. Can be:
-            - None (server has no readonly restriction)
-            - A clickhouse_connect setting object with a .value attribute
-            - An int (0, 1, 2)
-            - A str ("0", "1", "2")
-
-    Returns:
-        Optional[str]: Normalized readonly value as string ("0", "1", "2") or None
-    """
-    if value is None:
-        return None
-
-    # Extract value from clickhouse_connect setting object
-    if hasattr(value, "value"):
-        value = value.value
-
-    return str(value)
-
-
-def create_chdb_client():
-    """Create a chDB client connection."""
-    if not get_chdb_config().enabled:
-        raise ValueError("chDB is not enabled. Set CHDB_ENABLED=true to enable it.")
-    if _chdb_client is None:
-        raise RuntimeError(_chdb_error_message or "chDB client is not available.")
-    return _chdb_client
-
-
-def execute_chdb_query(query: str):
-    """Execute a query using chDB client."""
-    client = create_chdb_client()
-    try:
-        res = client.query(query, "JSON")
-        if res.has_error():
-            error_msg = res.error_message()
-            logger.error(f"Error executing chDB query: {error_msg}")
-            return {"error": error_msg}
-
-        result_data = res.data()
-        if not result_data:
-            return []
-
-        result_json = json.loads(result_data)
-
-        return result_json.get("data", [])
-
-    except Exception as err:
-        logger.error(f"Error executing chDB query: {err}")
-        return {"error": str(err)}
-
-
-def _process_chdb_result(result) -> str:
-    if isinstance(result, dict) and "error" in result:
-        logger.warning(f"chDB query failed: {result['error']}")
-        return _serialize_tool_result({
-            "status": "error",
-            "message": f"chDB query failed: {result['error']}",
-        })
-    return _serialize_tool_result(result)
-
-
-def run_chdb_select_query(query: str) -> str:
-    """Run SQL in chDB, an in-process ClickHouse engine"""
-    logger.info(f"Executing chDB SELECT query: {query}")
-    try:
-        future = QUERY_EXECUTOR.submit(execute_chdb_query, query)
-        timeout_secs = get_mcp_config().query_timeout
-        try:
-            result = future.result(timeout=timeout_secs)
-            return _process_chdb_result(result)
-        except concurrent.futures.TimeoutError:
-            logger.warning(f"chDB query timed out after {timeout_secs} seconds: {query}")
-            future.cancel()
-            return _serialize_tool_result({
-                "status": "error",
-                "message": f"chDB query timed out after {timeout_secs} seconds",
-            })
-    except Exception as e:
-        logger.error(f"Unexpected error in run_chdb_select_query: {e}")
-        return _serialize_tool_result({"status": "error", "message": f"Unexpected error: {e}"})
-
-
-async def run_chdb_select_query_async(query: str) -> str:
-    """Async MCP-facing wrapper for chDB queries."""
-    logger.info(f"Executing chDB SELECT query: {query}")
-    try:
-        future = QUERY_EXECUTOR.submit(execute_chdb_query, query)
-        timeout_secs = get_mcp_config().query_timeout
-        try:
-            result = await asyncio.wait_for(
-                asyncio.wrap_future(future), timeout=timeout_secs
-            )
-            return _process_chdb_result(result)
-        except asyncio.TimeoutError:
-            logger.warning(
-                f"chDB query timed out after {timeout_secs} seconds: {query}"
-            )
-            future.cancel()
-            return _serialize_tool_result({
-                "status": "error",
-                "message": f"chDB query timed out after {timeout_secs} seconds",
-            })
-    except Exception as e:
-        logger.error(f"Unexpected error in run_chdb_select_query_async: {e}")
-        return _serialize_tool_result({"status": "error", "message": f"Unexpected error: {e}"})
-
-
-def chdb_initial_prompt() -> str:
-    """This prompt helps users understand how to interact and perform common operations in chDB"""
-    return CHDB_PROMPT
-
-
-def _init_chdb_client():
-    """Initialize the global chDB client instance."""
-    global _chdb_error_message
-    try:
-        if not get_chdb_config().enabled:
-            logger.info("chDB is disabled, skipping client initialization")
-            _chdb_error_message = None
-            return None
-
-        client_config = get_chdb_config().get_client_config()
-        data_path = client_config["data_path"]
-        logger.info(f"Creating chDB client with data_path={data_path}")
-        import chdb.session as chs
-
-        client = chs.Session(path=data_path)
-        _chdb_error_message = None
-        logger.info(f"Successfully connected to chDB with data_path={data_path}")
-        return client
-    except ModuleNotFoundError as e:
-        if e.name in {"chdb", "chdb.session"}:
-            _chdb_error_message = (
-                "chDB support requires the optional dependency. "
-                "Install mcp-clickhouse[chdb] to enable chDB features."
-            )
-            logger.warning(_chdb_error_message)
-            return None
-        _chdb_error_message = f"Failed to initialize chDB client: {e}"
-        logger.error(_chdb_error_message)
-        return None
-    except ImportError as e:
-        _chdb_error_message = f"Failed to initialize chDB client: {e}"
-        logger.error(_chdb_error_message)
-        return None
-    except Exception as e:
-        _chdb_error_message = f"Failed to initialize chDB client: {e}"
-        logger.error(_chdb_error_message)
-        return None
+create_chdb_client = _chdb_backend.create_chdb_client
+run_chdb_select_query = _chdb_backend.run_chdb_select_query
+run_chdb_select_query_async = _chdb_backend.run_chdb_select_query_async
 
 
 def _register_chdb_tools():
@@ -803,22 +105,23 @@ def _register_chdb_tools():
     Note: This function is not idempotent. Calling it multiple times will
     register duplicate tools. It is intended to be called once at module load.
     """
-    global _chdb_client
     if not get_chdb_config().enabled:
         return
 
-    _chdb_client = _init_chdb_client()
-    if _chdb_client is None:
+    _chdb_backend.client = _chdb_backend._init_chdb_client()
+    if _chdb_backend.client is None:
         logger.warning("chDB is enabled but unavailable; skipping chDB tool registration")
         return
 
-    atexit.register(_chdb_client.close)
+    atexit.register(_chdb_backend.client.close)
     mcp.add_tool(
         Tool.from_function(
             run_chdb_select_query_async,
             name="run_chdb_select_query",
-            description="Run SQL in chDB, an in-process ClickHouse engine",
-            annotations=ToolAnnotations(readOnlyHint=True),
+            description=(
+                "Run SQL in chDB, an in-process ClickHouse engine. Integers outside "
+                "[-9007199254740991, 9007199254740991] are returned as decimal strings."
+            ),
         )
     )
     chdb_prompt = Prompt.from_function(
@@ -830,20 +133,47 @@ def _register_chdb_tools():
     logger.info("chDB tools and prompts registered")
 
 
-# Register tools based on configuration
 if os.getenv("CLICKHOUSE_ENABLED", "true").lower() == "true":
-    mcp.add_tool(Tool.from_function(list_databases, annotations=ToolAnnotations(readOnlyHint=True)))
-    mcp.add_tool(Tool.from_function(list_tables, annotations=ToolAnnotations(readOnlyHint=True)))
+    mcp.add_tool(Tool.from_function(list_databases_async, name="list_databases"))
+    mcp.add_tool(Tool.from_function(list_tables_async, name="list_tables"))
     mcp.add_tool(
         Tool.from_function(
             run_query_async,
             name="run_query",
             description=(
                 "Execute SQL queries in ClickHouse. Queries run in read-only mode by default. "
+                "Bind optional params by name with {name:Type} placeholders, such as "
+                "{name:String} or {vector:Array(Float32)}. Values may be JSON scalars, nulls, "
+                "or arrays. Pass exact large integers as decimal strings. JSON lists and "
+                "objects cannot bind to Tuple and Map types. Python percent "
+                "formatting and $name$ raw binary parameters are not supported. Parameter values "
+                "stay out of the MCP server's normal SQL log lines, but may appear in errors "
+                "and backend logs. "
                 "Set CLICKHOUSE_ALLOW_WRITE_ACCESS=true to allow DDL and DML operations. "
-                "Set CLICKHOUSE_ALLOW_DROP=true to additionally allow destructive operations (DROP, TRUNCATE)."
+                "Set CLICKHOUSE_ALLOW_DROP=true to additionally allow destructive operations "
+                "(DROP, TRUNCATE, DELETE, UPDATE, REPLACE TABLE/PARTITION, CREATE OR REPLACE, "
+                "CLEAR COLUMN/INDEX/PROJECTION, OPTIMIZE DEDUPLICATE, MODIFY/MATERIALIZE TTL, "
+                "MODIFY/ALTER COLUMN with TTL, DETACH PERMANENTLY). That gate is a best-effort "
+                "accident guard, not a security boundary. Integers outside "
+                "[-9007199254740991, 9007199254740991] are returned as decimal strings. "
+                "Do not end a query with a FORMAT clause, because this tool appends FORMAT "
+                "Native. With readonly=1, the default, a SETTINGS clause fails with code 164 "
+                "or is ignored. "
+                "Two optional checks also run through this tool. Use DESCRIBE (<query>) when "
+                "you need a query's output columns and types; it inspects the result schema "
+                "and surfaces analysis errors such as an unknown column, but a query that "
+                "describes cleanly can still fail at runtime. Consider EXPLAIN ESTIMATE "
+                "<query> before a SELECT that could be expensive; it returns the estimated "
+                "parts, rows and marks read from MergeTree family tables, which is not run "
+                "time and not result size. Neither runs the query body, though analysis can "
+                "execute scalar subqueries."
+                + (
+                    " Results over the configured byte limit return a prefix of complete rows "
+                    "marked truncated=true. Filter or aggregate in SQL for a complete answer."
+                    if get_mcp_config().max_result_bytes
+                    else ""
+                )
             ),
-            annotations=ToolAnnotations(readOnlyHint=not get_config().allow_write_access),
         )
     )
     logger.info("ClickHouse tools registered")

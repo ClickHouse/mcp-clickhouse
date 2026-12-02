@@ -11,20 +11,22 @@ from mcp_clickhouse import mcp_server
 load_dotenv()
 
 
-@unittest.skipUnless(importlib.util.find_spec("chdb") is not None, "requires chdb extra")
+@unittest.skipUnless(importlib.util.find_spec("chdb") is not None, "requires chdb")
 class TestChDBTools(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         """Set up the environment before chDB tests."""
         cls._previous_chdb_enabled = os.environ.get("CHDB_ENABLED")
-        cls._previous_chdb_client = mcp_server._chdb_client
-        cls._previous_chdb_error_message = mcp_server._chdb_error_message
+        cls._previous_chdb_client = mcp_server._chdb_backend.client
+        cls._previous_chdb_error_message = mcp_server._chdb_backend.error_message
 
         os.environ["CHDB_ENABLED"] = "true"
-        if mcp_server._chdb_client is None:
-            mcp_server._chdb_client = mcp_server._init_chdb_client()
+        if mcp_server._chdb_backend.client is None:
+            mcp_server._chdb_backend.client = mcp_server._chdb_backend._init_chdb_client()
         cls.client = mcp_server.create_chdb_client()
-        cls._created_client = cls._previous_chdb_client is None and cls.client is mcp_server._chdb_client
+        cls._created_client = (
+            cls._previous_chdb_client is None and cls.client is mcp_server._chdb_backend.client
+        )
 
     @classmethod
     def tearDownClass(cls):
@@ -32,8 +34,8 @@ class TestChDBTools(unittest.TestCase):
         if getattr(cls, "_created_client", False):
             cls.client.close()
 
-        mcp_server._chdb_client = cls._previous_chdb_client
-        mcp_server._chdb_error_message = cls._previous_chdb_error_message
+        mcp_server._chdb_backend.client = cls._previous_chdb_client
+        mcp_server._chdb_backend.error_message = cls._previous_chdb_error_message
 
         if cls._previous_chdb_enabled is None:
             os.environ.pop("CHDB_ENABLED", None)
@@ -73,6 +75,28 @@ class TestChDBTools(unittest.TestCase):
         result = json.loads(mcp_server.run_chdb_select_query(query))
         self.assertIsInstance(result, list)
         self.assertEqual(len(result), 0)
+
+    def test_run_chdb_select_query_wide_nested_integers(self):
+        query = """
+            SELECT
+                CAST('340282366920938463463374607431768211455', 'UInt128') AS wide,
+                [
+                    CAST('170141183460469231731687303715884105727', 'Int128'),
+                    CAST(7, 'Int128')
+                ] AS nested
+        """
+
+        result = json.loads(mcp_server.run_chdb_select_query(query))
+
+        self.assertEqual(
+            result,
+            [
+                {
+                    "wide": "340282366920938463463374607431768211455",
+                    "nested": ["170141183460469231731687303715884105727", 7],
+                }
+            ],
+        )
 
 
 if __name__ == "__main__":
