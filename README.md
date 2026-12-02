@@ -252,11 +252,12 @@ Startup fails if none of these are configured for HTTP/SSE transports.
 
 For production deployments with identity providers (Azure Entra, Google, GitHub, WorkOS, etc.), delegate authentication to [FastMCP's built-in auth providers](https://gofastmcp.com/servers/auth) instead of using a static token. Set `FASTMCP_SERVER_AUTH` to the **full class path** of a FastMCP auth provider, along with the provider-specific `FASTMCP_SERVER_AUTH_*` variables, and leave `CLICKHOUSE_MCP_AUTH_TOKEN` unset.
 
-FastMCP 4.2 requires Python 3.11 or later. Python 3.10 installs stay on FastMCP 4.1.x,
-which lacks the OAuth proxy fix in 4.2.4. If your HTTP or SSE server uses an OAuth proxy
+FastMCP 4.2 requires Python 3.11 or later. On Python 3.11 and later, mcp-clickhouse
+requires FastMCP 4.2.4 or later, which has the OAuth proxy fix. Python 3.10 installs stay
+on FastMCP 4.1.x, which lacks it. If your HTTP or SSE server uses an OAuth proxy
 provider (`AzureProvider`, `GoogleProvider`, `GitHubProvider`, `DiscordProvider`,
 `WorkOSProvider`, `Auth0Provider`, `AWSCognitoProvider`, or `OCIProvider`), use Python
-3.11 or later with FastMCP 4.2.4 or later. See [GHSA-78c8-3jhx-5mg7](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-78c8-3jhx-5mg7).
+3.11 or later. See [GHSA-78c8-3jhx-5mg7](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-78c8-3jhx-5mg7).
 
 Example (Azure Entra):
 
