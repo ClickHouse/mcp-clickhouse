@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 ### Changed
+- Allow FastMCP `>=4.1.2,<4.3.0`. Subscription streams stay disabled, preserving the existing `server/discover` response. FastMCP 4.2 requires Python 3.11 or later. Python 3.10 stays on 4.1.x, which lacks the OAuth proxy fix in 4.2.4. ([#270](https://github.com/ClickHouse/mcp-clickhouse/issues/270))
 - The `run_query` description and the README now warn that a trailing `FORMAT` clause always fails, and that with `readonly=1`, the default, a `SETTINGS` clause fails with code 164 or is ignored. Query behavior is unchanged. ([#273](https://github.com/ClickHouse/mcp-clickhouse/issues/273))
 
 ### Added

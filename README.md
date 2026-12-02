@@ -252,6 +252,12 @@ Startup fails if none of these are configured for HTTP/SSE transports.
 
 For production deployments with identity providers (Azure Entra, Google, GitHub, WorkOS, etc.), delegate authentication to [FastMCP's built-in auth providers](https://gofastmcp.com/servers/auth) instead of using a static token. Set `FASTMCP_SERVER_AUTH` to the **full class path** of a FastMCP auth provider, along with the provider-specific `FASTMCP_SERVER_AUTH_*` variables, and leave `CLICKHOUSE_MCP_AUTH_TOKEN` unset.
 
+FastMCP 4.2 requires Python 3.11 or later. Python 3.10 installs stay on FastMCP 4.1.x,
+which lacks the OAuth proxy fix in 4.2.4. If your HTTP or SSE server uses an OAuth proxy
+provider (`AzureProvider`, `GoogleProvider`, `GitHubProvider`, `DiscordProvider`,
+`WorkOSProvider`, `Auth0Provider`, `AWSCognitoProvider`, or `OCIProvider`), use Python
+3.11 or later with FastMCP 4.2.4 or later. See [GHSA-78c8-3jhx-5mg7](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-78c8-3jhx-5mg7).
+
 Example (Azure Entra):
 
 ```bash
@@ -287,6 +293,10 @@ mcp-clickhouse also configures `fastmcp.server.auth.providers.azure.AzureJWTVeri
 from the `FASTMCP_SERVER_AUTH_AZUREJWT_` prefix. FastMCP 2 had no environment contract
 for this verifier. A `TENANT_ID` of `common`, `organizations`, or `consumers` skips the
 issuer check, so tokens issued for the app by any Entra tenant are accepted.
+In FastMCP 4.2.5 and later, `AzureProvider` also skips the issuer check when
+`FASTMCP_SERVER_AUTH_AZURE_TENANT_ID` is `common`, `organizations`, or `consumers`.
+It still checks the signing key, app audience, and required scopes. Use a concrete
+tenant ID to restrict tokens to one tenant.
 
 mcp-clickhouse also configures `fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider`
 from the `FASTMCP_SERVER_AUTH_KEYCLOAK_` prefix. FastMCP 2 had no Keycloak provider.
