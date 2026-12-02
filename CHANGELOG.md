@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 ### Changed
+- ClickHouse SQL error text now omits the backend URL and trailing server version by default. The error code, message, and symbolic name are preserved. Connection failures return `Error executing HTTP request`. The cause and any connection hints are in the MCP server log. The minimum clickhouse-connect version is now 1.7.0. ([#271](https://github.com/ClickHouse/mcp-clickhouse/issues/271))
 - The `run_query` description and the README now warn that a trailing `FORMAT` clause always fails, and that with `readonly=1`, the default, a `SETTINGS` clause fails with code 164 or is ignored. Query behavior is unchanged. ([#273](https://github.com/ClickHouse/mcp-clickhouse/issues/273))
 
 ### Added

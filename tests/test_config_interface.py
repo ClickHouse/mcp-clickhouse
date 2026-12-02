@@ -49,6 +49,7 @@ def test_interface_https_by_default(monkeypatch: pytest.MonkeyPatch):
     assert client_config["interface"] == "https"
     assert client_config["secure"] is True
     assert client_config["port"] == 8443
+    assert client_config["show_clickhouse_errors"] == "scrub"
 
 
 def test_interface_http_with_custom_port(monkeypatch: pytest.MonkeyPatch):

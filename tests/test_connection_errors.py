@@ -1,9 +1,12 @@
 """Tests for ClickHouse connection failure hints."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import clickhouse_connect
+import httpx2
 import pytest
 from clickhouse_connect.driver.exceptions import OperationalError
+from fastmcp import Client
 
 from mcp_clickhouse.clients import (
     _NATIVE_PROTOCOL_PORTS,
@@ -13,6 +16,7 @@ from mcp_clickhouse.clients import (
 from mcp_clickhouse.mcp_server import (
     _clickhouse_clients,
     create_clickhouse_client,
+    mcp,
 )
 
 
@@ -21,6 +25,69 @@ def clear_client_cache():
     _clickhouse_clients._clear_client_cache()
     yield
     _clickhouse_clients._clear_client_cache()
+
+
+@pytest.fixture
+def unreachable_clickhouse(monkeypatch, unused_tcp_port):
+    monkeypatch.setenv("CLICKHOUSE_HOST", "127.0.0.1")
+    monkeypatch.setenv("CLICKHOUSE_PORT", str(unused_tcp_port))
+    monkeypatch.setenv("CLICKHOUSE_SECURE", "false")
+    monkeypatch.setenv("CLICKHOUSE_USER", "default")
+    monkeypatch.setenv("CLICKHOUSE_PASSWORD", "")
+    return f"127.0.0.1:{unused_tcp_port}"
+
+
+def test_scrubbed_connection_refused_hint(unused_tcp_port):
+    config = {"host": "127.0.0.1", "port": unused_tcp_port, "secure": False}
+    with pytest.raises(OperationalError, match="^Error executing HTTP request$") as exc:
+        clickhouse_connect.get_client(**config, show_clickhouse_errors="scrub")
+
+    hints = _connection_error_hints(exc.value, config)
+    expected = f"Connection to 127.0.0.1:{unused_tcp_port} failed."
+    assert any(hint.startswith(expected) for hint in hints)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, arguments",
+    [
+        ("run_query", {"query": "SELECT 1"}),
+        ("list_databases", {}),
+        ("list_tables", {"database": "system"}),
+    ],
+)
+async def test_connection_hint_stays_in_server_log(tool, arguments, unreachable_clickhouse, caplog):
+    on_log = AsyncMock()
+    async with Client(mcp, log_handler=on_log) as client:
+        result = await client.call_tool_mcp(tool, arguments)
+
+    assert result.is_error
+    assert "Error executing HTTP request" in result.content[0].text
+    payload = result.model_dump_json()
+    assert "127.0.0.1" not in payload
+    assert "Hint:" not in payload
+    assert "connection refused" not in payload.lower()
+    on_log.assert_not_called()
+    assert f"Hint: Connection to {unreachable_clickhouse} failed." in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method, body",
+    [("GET", "ERROR. ClickHouse connection failed. Check server logs for details."), ("HEAD", "")],
+)
+async def test_health_connection_hint_stays_in_server_log(
+    method, body, unreachable_clickhouse, monkeypatch, caplog
+):
+    monkeypatch.setenv("CLICKHOUSE_MCP_AUTH_DISABLED", "true")
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=mcp.http_app()), base_url="http://localhost"
+    ) as client:
+        response = await client.request(method, "/health")
+
+    assert response.status_code == 503
+    assert response.text == body
+    assert f"Hint: Connection to {unreachable_clickhouse} failed." in caplog.text
 
 
 def test_native_protocol_ports_constant():
