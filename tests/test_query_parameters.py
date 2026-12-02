@@ -41,6 +41,7 @@ from mcp_clickhouse.queries import _has_unclosed_placeholder
         ("Array(UInt32)", [13, 79], [13, 79]),
         ("Array(String)", ["a'b", "c\\d", "e\nf"], ["a'b", "c\\d", "e\nf"]),
         ("Array(Float32)", [], []),
+        ("Array(Nullable(UInt32))", [13, None, 79], [13, None, 79]),
         ("UInt64", "18446744073709551615", "18446744073709551615"),
         ("UInt256", str((1 << 256) - 1), str((1 << 256) - 1)),
         ("Int128", str(-(1 << 127)), str(-(1 << 127))),
