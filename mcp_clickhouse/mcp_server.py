@@ -7,6 +7,7 @@ from importlib.metadata import PackageNotFoundError, version as package_version
 
 from fastmcp.prompts import Prompt
 from fastmcp.tools import Tool
+from mcp.types import ToolAnnotations
 
 from mcp_clickhouse import clients
 from mcp_clickhouse.auth import _initialize_auth_parser, _load_default_dotenv
@@ -17,6 +18,7 @@ from mcp_clickhouse.health import _Health
 from mcp_clickhouse.mcp_env import (
     get_chdb_config,
     get_mcp_config,
+    is_write_access_enabled,
 )
 from mcp_clickhouse.metadata import (
     _Metadata,
@@ -99,6 +101,11 @@ run_chdb_select_query = _chdb_backend.run_chdb_select_query
 run_chdb_select_query_async = _chdb_backend.run_chdb_select_query_async
 
 
+_WRITABLE_SQL_ANNOTATIONS = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True
+)
+
+
 def _register_chdb_tools():
     """Register chDB tools when the feature is enabled and available.
 
@@ -118,6 +125,7 @@ def _register_chdb_tools():
         Tool.from_function(
             run_chdb_select_query_async,
             name="run_chdb_select_query",
+            annotations=_WRITABLE_SQL_ANNOTATIONS,
             description=(
                 "Run SQL in chDB, an in-process ClickHouse engine. Integers outside "
                 "[-9007199254740991, 9007199254740991] are returned as decimal strings."
@@ -134,12 +142,24 @@ def _register_chdb_tools():
 
 
 if os.getenv("CLICKHOUSE_ENABLED", "true").lower() == "true":
-    mcp.add_tool(Tool.from_function(list_databases_async, name="list_databases"))
-    mcp.add_tool(Tool.from_function(list_tables_async, name="list_tables"))
+    _metadata_annotations = ToolAnnotations(readOnlyHint=True)
+    mcp.add_tool(
+        Tool.from_function(
+            list_databases_async, name="list_databases", annotations=_metadata_annotations
+        )
+    )
+    mcp.add_tool(
+        Tool.from_function(list_tables_async, name="list_tables", annotations=_metadata_annotations)
+    )
     mcp.add_tool(
         Tool.from_function(
             run_query_async,
             name="run_query",
+            annotations=(
+                _WRITABLE_SQL_ANNOTATIONS
+                if is_write_access_enabled()
+                else ToolAnnotations(readOnlyHint=True, openWorldHint=True)
+            ),
             description=(
                 "Execute SQL queries in ClickHouse. Queries run in read-only mode by default. "
                 "Bind optional params by name with {name:Type} placeholders, such as "
