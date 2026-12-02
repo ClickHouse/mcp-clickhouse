@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 ### Changed
+- Locked development and container environments now use Click 8.5.1.
 - The `run_query` description and the README now warn that a trailing `FORMAT` clause always fails, and that with `readonly=1`, the default, a `SETTINGS` clause fails with code 164 or is ignored. Query behavior is unchanged. ([#273](https://github.com/ClickHouse/mcp-clickhouse/issues/273))
 
 ### Added
