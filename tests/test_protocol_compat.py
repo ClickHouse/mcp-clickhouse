@@ -11,6 +11,7 @@ import uvicorn
 from fastmcp import Client, FastMCP
 from fastmcp.client.transports import SSETransport
 from fastmcp.exceptions import ToolError
+from fastmcp.utilities.tests import asgi_server
 from starlette.testclient import TestClient
 
 from mcp_clickhouse.mcp_server import (
@@ -382,6 +383,24 @@ def test_modern_http_header_and_method_errors(
     if case == "unsupported version":
         assert response_body["error"]["data"]["supported"] == [_MODERN_VERSION]
         assert response_body["error"]["data"]["requested"] == "2099-01-01"
+
+
+@pytest.mark.asyncio
+async def test_modern_http_rejects_subscriptions_listen(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("CLICKHOUSE_MCP_AUTH_DISABLED", "true")
+    monkeypatch.setenv("CLICKHOUSE_MCP_ALLOWED_HOSTS", "127.0.0.1")
+    method = "subscriptions/listen"
+    request = _modern_request(method, params={"notifications": {"toolsListChanged": True}})
+
+    async with (
+        asgi_server(mcp) as server,
+        server.http_client() as client,
+        client.stream("POST", "/mcp", headers=_modern_headers(method), json=request) as response,
+    ):
+        assert response.status_code == 404
+        error = json.loads(await response.aread())
+        assert error["id"] == request["id"]
+        assert error["error"]["code"] == -32601
 
 
 def test_modern_http_requires_request_metadata(monkeypatch: pytest.MonkeyPatch):
