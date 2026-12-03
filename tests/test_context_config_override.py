@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from clickhouse_connect.driver.httpclient import HttpClient
@@ -1065,6 +1066,34 @@ class TestConfigOverrideMcpBoundary:
     reason="ClickHouse environment variables not set",
 )
 class TestConfigOverrideIntegration:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            None,
+            {"show_clickhouse_errors": True},
+            {"dsn": "clickhouse://?show_clickhouse_errors=true"},
+        ],
+        ids=["default", "full", "full-dsn"],
+    )
+    async def test_query_error_details(self, mcp_server, overrides):
+        database = f"missing_{uuid4().hex}"
+        middleware = ConfigOverrideMiddleware(overrides)
+        mcp_server.add_middleware(middleware)
+        try:
+            async with Client(mcp_server) as client:
+                with pytest.raises(ToolError) as exc_info:
+                    await client.call_tool("run_query", {"query": f"SHOW TABLES FROM {database}"})
+        finally:
+            mcp_server.middleware.remove(middleware)
+
+        message = str(exc_info.value)
+        assert "Code: 81." in message
+        assert database in message
+        assert "(UNKNOWN_DATABASE)" in message
+        assert ("(for url " in message) == (overrides is not None)
+        assert ("(version " in message) == (overrides is not None)
+
     @pytest.mark.asyncio
     async def test_tool_call_with_overrides(self, mcp_server):
         middleware = ConfigOverrideMiddleware({"connect_timeout": 99})

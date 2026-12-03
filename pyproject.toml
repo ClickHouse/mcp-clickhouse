@@ -19,7 +19,7 @@ dependencies = [
      "fastmcp>=4.1.2,<4.3.0; python_version < '3.11'",
      "fastmcp>=4.2.4,<4.3.0; python_version >= '3.11'",
      "python-dotenv>=1.0.1",
-     "clickhouse-connect>=1.0.0,<2",
+     "clickhouse-connect>=1.7.0,<2",
      "truststore>=0.10",
      "cachetools>=5.5.0",
      "uvicorn>=0.31.0",

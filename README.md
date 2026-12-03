@@ -123,8 +123,7 @@ they match the declared ClickHouse type:
   decimals can also be passed as strings with the corresponding ClickHouse type.
 - Bind vectors as one array, for example `{vector:Array(Float32)}` with
   `"params": {"vector": [0.25, 0.5, 0.75]}`.
-- Nulls inside arrays depend on the installed driver. They work with
-  clickhouse-connect 1.8.0 but fail with the supported minimum 1.0.0.
+- Arrays can contain `null` when the element type is nullable, for example `Array(Nullable(UInt32))`.
 - JSON lists and objects cannot bind to ClickHouse `Tuple` and `Map` types.
 
 Missing values and incompatible types return query errors. With non-empty `params`,
@@ -205,6 +204,20 @@ curl http://localhost:8000/health
 ```
 
 ## Security
+
+### ClickHouse tool errors
+
+By default, ClickHouse SQL errors keep the code, message, and symbolic name, such as
+`UNKNOWN_DATABASE`. The driver omits the backend URL and the trailing server version.
+The message itself can still contain query values, user names, or endpoints.
+
+Connection failures such as a refused connection or a TLS handshake failure return
+`Error executing HTTP request`. The cause and any connection hints are in the MCP server log.
+Server-side connection logs include the host, port, user, and server version.
+
+Trusted middleware can restore full SQL error text for a request by setting
+`{"show_clickhouse_errors": True}` in `CLIENT_CONFIG_OVERRIDES_KEY`. A forwarded DSN
+with `show_clickhouse_errors=true` in its query string also restores full text.
 
 ### Authentication for HTTP/SSE Transports
 
@@ -866,7 +879,7 @@ Configuration is split into **independent** groups. Mixing them up is a common c
 #### ClickHouse database connection
 
 These variables configure the [clickhouse-connect](https://clickhouse.com/docs/en/integrations/python) HTTP client and the behavior of ClickHouse-backed tools such as `run_query`, `list_databases`, and `list_tables`.
-mcp-clickhouse requires clickhouse-connect 1.x, starting with 1.0.0.
+mcp-clickhouse requires clickhouse-connect 1.x, starting with 1.7.0.
 
 ##### Required Variables
 

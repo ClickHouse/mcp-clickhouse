@@ -371,6 +371,7 @@ class ClickHouseConfig:
             "connect_timeout": self.connect_timeout,
             "send_receive_timeout": self.send_receive_timeout,
             "client_name": "mcp_clickhouse",
+            "show_clickhouse_errors": "scrub",
         }
 
         # Add optional role if set

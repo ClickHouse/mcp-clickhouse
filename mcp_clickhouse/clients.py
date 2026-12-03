@@ -115,7 +115,7 @@ def _connection_error_hints(error: Exception, client_config: dict) -> List[str]:
     point CLICKHOUSE_PORT at the native TCP protocol instead of the HTTP interface.
     """
     hints: List[str] = []
-    err = str(error).lower()
+    err = f"{error} {error.__cause__ or ''}".lower()
     port = client_config.get("port")
     secure = bool(client_config.get("secure"))
     host = client_config.get("host", "<unknown>")
