@@ -3,8 +3,10 @@
 import atexit
 import logging
 import os
+from contextlib import ExitStack
 from importlib.metadata import PackageNotFoundError, version as package_version
 
+from fastmcp import settings as fastmcp_settings
 from fastmcp.prompts import Prompt
 from fastmcp.tools import Tool
 
@@ -57,11 +59,16 @@ _health = _Health(_executors, _clickhouse_clients)
 
 _initialize_auth_parser()
 
-mcp = ClickHouseFastMCP(
-    name=MCP_SERVER_NAME,
-    version=MCP_SERVER_VERSION,
-    instructions=CLICKHOUSE_SERVER_INSTRUCTIONS,
-)
+# FastMCP 4.2 reads this process-wide setting during server construction.
+with ExitStack() as stack:
+    if getattr(fastmcp_settings, "enable_subscriptions_listen", False):
+        stack.callback(setattr, fastmcp_settings, "enable_subscriptions_listen", True)
+        fastmcp_settings.enable_subscriptions_listen = False
+    mcp = ClickHouseFastMCP(
+        name=MCP_SERVER_NAME,
+        version=MCP_SERVER_VERSION,
+        instructions=CLICKHOUSE_SERVER_INSTRUCTIONS,
+    )
 _chdb_backend = _ChDBBackend(_executors)
 
 
