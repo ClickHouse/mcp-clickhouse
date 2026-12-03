@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.9.0 - 2026-12-03
 
 ### Changed
 - ClickHouse SQL error text now omits the backend URL and trailing server version by default. The error code, message, and symbolic name are preserved. Connection failures return `Error executing HTTP request`. The cause and any connection hints are in the MCP server log. The minimum clickhouse-connect version is now 1.7.0. ([#271](https://github.com/ClickHouse/mcp-clickhouse/issues/271))
