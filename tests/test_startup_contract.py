@@ -1,3 +1,5 @@
+import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -51,6 +53,63 @@ def _run_python(isolated_package, script, env=None):
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def _list_tool_annotations(isolated_package, env):
+    output = _run_python(
+        isolated_package,
+        """
+        import asyncio
+        import json
+        from fastmcp import Client
+        from mcp_clickhouse.mcp_server import mcp
+
+        async def main():
+            async with Client(mcp) as client:
+                tools = await client.list_tools()
+            print(json.dumps({
+                t.name: t.annotations.model_dump(by_alias=True, exclude_none=True)
+                if t.annotations else None for t in tools
+            }))
+
+        asyncio.run(main())
+        """,
+        env,
+    )
+    return json.loads(output)
+
+
+@pytest.mark.parametrize(
+    "flags,read_only",
+    [
+        ({}, True),
+        ({"CLICKHOUSE_ALLOW_WRITE_ACCESS": "false", "CLICKHOUSE_ALLOW_DROP": "true"}, True),
+        ({"CLICKHOUSE_ALLOW_WRITE_ACCESS": "TRUE"}, False),
+        ({"CLICKHOUSE_ALLOW_WRITE_ACCESS": "true", "CLICKHOUSE_ALLOW_DROP": "true"}, False),
+    ],
+    ids=["default", "drop-only", "write", "write-and-drop"],
+)
+def test_clickhouse_tool_annotations_without_credentials(isolated_package, flags, read_only):
+    tools = _list_tool_annotations(isolated_package, {"CLICKHOUSE_ENABLED": "true", **flags})
+    metadata = {"readOnlyHint": True}
+    query = {"readOnlyHint": read_only, "openWorldHint": True}
+    if not read_only:
+        query.update(destructiveHint=True, idempotentHint=False)
+    assert tools == {"list_databases": metadata, "list_tables": metadata, "run_query": query}
+
+
+@pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="requires chdb")
+def test_chdb_tool_annotations(isolated_package):
+    tools = _list_tool_annotations(isolated_package, {"CHDB_ENABLED": "true"})
+    assert tools == {
+        "run_chdb_select_query": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        }
+    }
 
 
 @pytest.mark.parametrize(

@@ -156,6 +156,11 @@ def validate_client_tls_config(client_config: dict) -> None:
         client_config["password"] = ""
 
 
+def is_write_access_enabled() -> bool:
+    """Return True when CLICKHOUSE_ALLOW_WRITE_ACCESS is true."""
+    return os.getenv("CLICKHOUSE_ALLOW_WRITE_ACCESS", "false").lower() == "true"
+
+
 class TransportType(str, Enum):
     """Supported MCP server transport types."""
 
@@ -296,7 +301,7 @@ class ClickHouseConfig:
 
         Default: False
         """
-        return os.getenv("CLICKHOUSE_ALLOW_WRITE_ACCESS", "false").lower() == "true"
+        return is_write_access_enabled()
 
     @property
     def allow_drop(self) -> bool:
