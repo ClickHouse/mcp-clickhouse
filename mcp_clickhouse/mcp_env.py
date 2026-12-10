@@ -14,6 +14,19 @@ from urllib.parse import parse_qs, urlparse
 
 _IPV4_MAPPED_IPV6 = ip_network("::ffff:0:0/96")
 _TLS_MODES = frozenset({"mutual", "proxy", "strict"})
+_TLS_BOOL_VALUES = {
+    "1": True,
+    "on": True,
+    "true": True,
+    "y": True,
+    "yes": True,
+    "0": False,
+    "off": False,
+    "false": False,
+    "n": False,
+    "no": False,
+}
+_TLS_BOOL_CHOICES = ", ".join(_TLS_BOOL_VALUES)
 TLS_TOP_LEVEL_ONLY_KEYS = frozenset(
     {
         "verify",
@@ -40,31 +53,43 @@ def _normalize_tls_mode(value: object) -> Optional[str]:
     return value
 
 
-def normalize_secure_flag(value: object) -> bool:
-    """Return the ClickHouse secure flag as a bool."""
+def _normalize_tls_bool(value: object) -> Optional[bool]:
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized == "true":
-            return True
-        if normalized == "false":
-            return False
-    raise ValueError("CLICKHOUSE_SECURE must be true or false")
+        return _TLS_BOOL_VALUES.get(value.strip().lower())
+    return None
+
+
+def normalize_secure_flag(value: object) -> bool:
+    """Return the ClickHouse secure flag as a bool."""
+    normalized = _normalize_tls_bool(value)
+    if normalized is not None:
+        return normalized
+    raise ValueError(f"CLICKHOUSE_SECURE must be a bool or one of: {_TLS_BOOL_CHOICES}")
 
 
 def _normalize_verify_flag(value: object) -> bool | str:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized == "true":
-            return True
-        if normalized == "false":
-            return False
-        if normalized == "proxy":
-            return normalized
-    raise ValueError("CLICKHOUSE_VERIFY must be true, false, or proxy")
+    normalized = _normalize_tls_bool(value)
+    if normalized is not None:
+        return normalized
+    if isinstance(value, str) and value.strip().lower() == "proxy":
+        return "proxy"
+    raise ValueError(f"CLICKHOUSE_VERIFY must be a bool or one of: {_TLS_BOOL_CHOICES}, proxy")
+
+
+def _secure_from_env() -> bool:
+    return normalize_secure_flag(os.getenv("CLICKHOUSE_SECURE", "").strip() or "true")
+
+
+def _verify_from_env() -> bool | str:
+    return _normalize_verify_flag(os.getenv("CLICKHOUSE_VERIFY", "").strip() or "true")
+
+
+def validate_tls_env_flags() -> None:
+    """Validate the outbound TLS environment flags."""
+    _secure_from_env()
+    _verify_from_env()
 
 
 def _effective_tls_mode(client_config: dict) -> Optional[str]:
@@ -150,7 +175,9 @@ def validate_client_tls_config(client_config: dict) -> None:
     if tls_mode and not client_config.get("client_cert"):
         raise ValueError("CLICKHOUSE_TLS_MODE requires CLICKHOUSE_CLIENT_CERT")
     if client_config.get("ca_cert") and verify not in (True, "proxy"):
-        raise ValueError("CLICKHOUSE_CA_CERT requires CLICKHOUSE_VERIFY=true")
+        raise ValueError(
+            "CLICKHOUSE_CA_CERT requires CLICKHOUSE_VERIFY=true or CLICKHOUSE_VERIFY=proxy"
+        )
 
     if uses_mutual_tls_auth(client_config):
         client_config["password"] = ""
@@ -260,15 +287,15 @@ class ClickHouseConfig:
 
         Default: True
         """
-        return os.getenv("CLICKHOUSE_SECURE", "true").lower() == "true"
+        return _secure_from_env()
 
     @property
-    def verify(self) -> bool:
-        """Get whether SSL certificate verification is enabled.
+    def verify(self) -> bool | str:
+        """Get the SSL certificate verification flag or proxy mode.
 
         Default: True
         """
-        return os.getenv("CLICKHOUSE_VERIFY", "true").lower() == "true"
+        return _verify_from_env()
 
     @property
     def server_host_name(self) -> Optional[str]:

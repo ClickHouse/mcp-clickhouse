@@ -1,6 +1,53 @@
+import os
+import subprocess
+import sys
+
 import pytest
 
 from mcp_clickhouse.mcp_env import ClickHouseConfig
+
+
+@pytest.mark.parametrize(
+    ("enabled", "flag", "value", "error_fragment"),
+    [
+        ("true", "CLICKHOUSE_SECURE", "private-typo", "true"),
+        ("true", "CLICKHOUSE_VERIFY", "private-typo", "proxy"),
+        ("false", "CLICKHOUSE_SECURE", "private-typo", None),
+        ("true", "CLICKHOUSE_SECURE", "  On  ", None),
+    ],
+)
+def test_tls_flags_at_package_startup(enabled, flag, value, error_fragment):
+    env = {
+        name: env_value
+        for name, env_value in os.environ.items()
+        if not name.casefold().startswith(("clickhouse_", "chdb_", "fastmcp_", "mcp_"))
+    }
+    env.update(
+        CLICKHOUSE_ENABLED=enabled,
+        # TLS mode validation is deferred until client configuration.
+        CLICKHOUSE_TLS_MODE="invalid",
+        CHDB_ENABLED="false",
+        PYTHON_DOTENV_DISABLED="1",
+    )
+    env[flag] = value
+
+    result = subprocess.run(
+        [sys.executable, "-c", "import mcp_clickhouse"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+
+    if error_fragment is None:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+        error = result.stderr.splitlines()[-1]
+        assert error.startswith(f"ValueError: {flag} ")
+        assert error_fragment in error
+        assert value not in result.stderr
 
 
 def test_interface_http_when_secure_false(monkeypatch: pytest.MonkeyPatch):

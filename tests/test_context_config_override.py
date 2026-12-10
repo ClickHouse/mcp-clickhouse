@@ -33,6 +33,21 @@ from mcp_clickhouse.mcp_server import (
 )
 
 
+TLS_BOOL_SPELLINGS = [
+    ("1", True),
+    ("  ON  ", True),
+    ("TrUe", True),
+    ("y", True),
+    ("YeS", True),
+    ("0", False),
+    ("  OFF  ", False),
+    ("FaLsE", False),
+    ("n", False),
+    ("No", False),
+]
+INVALID_TLS_BOOL_VALUES = [0, 1, 0.0, 1.0, 2, None, "", " \t ", "typo", "private-typo"]
+
+
 def _base_client_config(**overrides):
     config = {
         "host": "localhost",
@@ -405,11 +420,12 @@ class TestConfigOverrideUnit:
 
         create_clickhouse_client({"secure": secure})
 
+        assert mock_cc.get_client.call_args.kwargs["secure"] is secure
         assert mock_cc.get_client.call_args.kwargs["interface"] == expected_interface
 
     @pytest.mark.parametrize(
         ("secure", "expected_secure"),
-        [("true", True), ("TRUE", True), (" false ", False)],
+        TLS_BOOL_SPELLINGS + [("true", True), ("TRUE", True), (" false ", False), ("yes", True)],
     )
     @patch("mcp_clickhouse.clients.get_config")
     @patch("mcp_clickhouse.clients.clickhouse_connect")
@@ -429,15 +445,17 @@ class TestConfigOverrideUnit:
         assert call_kwargs["secure"] is expected_secure
         assert call_kwargs["interface"] == ("https" if expected_secure else "http")
 
-    @pytest.mark.parametrize("secure", ["1", "yes", 1, "typo", None])
+    @pytest.mark.parametrize("secure", INVALID_TLS_BOOL_VALUES)
     @patch("mcp_clickhouse.clients.get_config")
     @patch("mcp_clickhouse.clients.clickhouse_connect")
     def test_invalid_secure_override_is_rejected(self, mock_cc, mock_get_config, secure):
         mock_get_config.return_value = _mock_config(_base_client_config())
 
-        with pytest.raises(ToolError, match="CLICKHOUSE_SECURE"):
+        with pytest.raises(ToolError, match="CLICKHOUSE_SECURE") as exc:
             create_clickhouse_client({"secure": secure})
 
+        assert "must be a bool" in str(exc.value)
+        assert "typo" not in str(exc.value)
         mock_cc.get_client.assert_not_called()
 
     @patch("mcp_clickhouse.clients.get_config")
@@ -615,7 +633,15 @@ class TestConfigOverrideUnit:
 
     @pytest.mark.parametrize(
         ("verify", "expected"),
-        [("true", True), ("FALSE", False), ("Proxy", "proxy"), (True, True), (False, False)],
+        TLS_BOOL_SPELLINGS
+        + [
+            ("true", True),
+            ("FALSE", False),
+            ("Proxy", "proxy"),
+            (True, True),
+            (False, False),
+            ("no", False),
+        ],
     )
     @patch("mcp_clickhouse.clients.get_config")
     @patch("mcp_clickhouse.clients.clickhouse_connect")
@@ -631,7 +657,7 @@ class TestConfigOverrideUnit:
         assert actual == expected
         assert type(actual) is type(expected)
 
-    @pytest.mark.parametrize("verify", ["no", "typo", "1", None])
+    @pytest.mark.parametrize("verify", INVALID_TLS_BOOL_VALUES)
     @patch("mcp_clickhouse.clients.get_config")
     @patch("mcp_clickhouse.clients.clickhouse_connect")
     def test_invalid_verify_override_is_rejected(self, mock_cc, mock_get_config, verify):
@@ -639,9 +665,11 @@ class TestConfigOverrideUnit:
             _base_client_config(interface="https", secure=True, verify=True)
         )
 
-        with pytest.raises(ToolError, match="CLICKHOUSE_VERIFY"):
+        with pytest.raises(ToolError, match="CLICKHOUSE_VERIFY") as exc:
             create_clickhouse_client({"verify": verify})
 
+        assert "must be a bool" in str(exc.value)
+        assert "typo" not in str(exc.value)
         mock_cc.get_client.assert_not_called()
 
     @pytest.mark.parametrize(

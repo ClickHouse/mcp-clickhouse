@@ -21,6 +21,7 @@ from mcp_clickhouse.mcp_env import (
     get_chdb_config,
     get_mcp_config,
     is_write_access_enabled,
+    validate_tls_env_flags,
 )
 from mcp_clickhouse.metadata import (
     _Metadata,
@@ -50,6 +51,10 @@ logging.basicConfig(
 logger = logging.getLogger(MCP_SERVER_NAME)
 
 _load_default_dotenv()
+
+_clickhouse_enabled = os.getenv("CLICKHOUSE_ENABLED", "true").lower() == "true"
+if _clickhouse_enabled:
+    validate_tls_env_flags()
 
 _executors = _Executors(get_mcp_config().max_workers)
 
@@ -148,7 +153,7 @@ def _register_chdb_tools():
     logger.info("chDB tools and prompts registered")
 
 
-if os.getenv("CLICKHOUSE_ENABLED", "true").lower() == "true":
+if _clickhouse_enabled:
     _metadata_annotations = ToolAnnotations(readOnlyHint=True)
     mcp.add_tool(
         Tool.from_function(
