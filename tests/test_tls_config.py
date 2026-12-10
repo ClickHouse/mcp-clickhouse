@@ -13,6 +13,19 @@ TLS_ENV_VARS = (
     "CLICKHOUSE_TLS_MODE",
 )
 
+TLS_BOOL_SPELLINGS = [
+    ("1", True),
+    ("  ON  ", True),
+    ("TrUe", True),
+    ("y", True),
+    ("YeS", True),
+    ("0", False),
+    ("  OFF  ", False),
+    ("FaLsE", False),
+    ("n", False),
+    ("No", False),
+]
+
 
 @pytest.fixture(autouse=True)
 def clickhouse_env(monkeypatch: pytest.MonkeyPatch):
@@ -22,8 +35,82 @@ def clickhouse_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("CLICKHOUSE_PASSWORD", "secret")
     monkeypatch.setenv("CLICKHOUSE_SECURE", "true")
     monkeypatch.setenv("CLICKHOUSE_VERIFY", "true")
+    monkeypatch.delenv("CLICKHOUSE_PORT", raising=False)
     for name in TLS_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    TLS_BOOL_SPELLINGS
+    + [
+        (None, True),
+        ("", True),
+        (" \t ", True),
+    ],
+)
+def test_tls_flags_from_environment(monkeypatch: pytest.MonkeyPatch, value, expected):
+    for name in ("CLICKHOUSE_SECURE", "CLICKHOUSE_VERIFY"):
+        if value is None:
+            monkeypatch.delenv(name)
+        else:
+            monkeypatch.setenv(name, value)
+
+    config = ClickHouseConfig().get_client_config()
+
+    assert config["secure"] is expected
+    assert config["verify"] is expected
+    assert config["interface"] == ("https" if expected else "http")
+    assert config["port"] == (8443 if expected else 8123)
+
+
+@pytest.mark.parametrize(
+    ("flag", "value", "accepted"),
+    [
+        ("CLICKHOUSE_SECURE", "private-typo", "1, on, true, y, yes, 0, off, false, n, no"),
+        ("CLICKHOUSE_SECURE", "  PrOxY  ", "1, on, true, y, yes, 0, off, false, n, no"),
+        ("CLICKHOUSE_VERIFY", "private-typo", "1, on, true, y, yes, 0, off, false, n, no, proxy"),
+    ],
+)
+@pytest.mark.parametrize("after_construction", [False, True])
+def test_invalid_tls_flags_from_environment(
+    monkeypatch: pytest.MonkeyPatch, flag, value, accepted, after_construction
+):
+    build = ClickHouseConfig().get_client_config if after_construction else ClickHouseConfig
+    monkeypatch.setenv(flag, value)
+
+    with pytest.raises(ValueError) as exc:
+        build()
+
+    assert flag in str(exc.value)
+    assert accepted in str(exc.value)
+    assert value.strip() not in str(exc.value)
+
+
+@pytest.mark.parametrize("has_client_cert", [False, True])
+def test_verify_proxy_with_ca_certificate(monkeypatch: pytest.MonkeyPatch, has_client_cert):
+    monkeypatch.setenv("CLICKHOUSE_VERIFY", "  PrOxY  ")
+    monkeypatch.setenv("CLICKHOUSE_CA_CERT", "/certs/ca.pem")
+    if has_client_cert:
+        monkeypatch.setenv("CLICKHOUSE_CLIENT_CERT", "/certs/client.pem")
+
+    config = ClickHouseConfig().get_client_config()
+
+    assert config["verify"] == "proxy"
+    assert config["ca_cert"] == "/certs/ca.pem"
+    assert "tls_mode" not in config
+    assert config["password"] == "secret"
+    if has_client_cert:
+        assert config["client_cert"] == "/certs/client.pem"
+
+
+def test_verify_proxy_with_client_certificate_requires_password(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("CLICKHOUSE_VERIFY", "proxy")
+    monkeypatch.setenv("CLICKHOUSE_CLIENT_CERT", "/certs/client.pem")
+    monkeypatch.delenv("CLICKHOUSE_PASSWORD")
+
+    with pytest.raises(ValueError, match="CLICKHOUSE_PASSWORD"):
+        ClickHouseConfig()
 
 
 def test_tls_properties_and_client_config(monkeypatch: pytest.MonkeyPatch):
@@ -170,7 +257,9 @@ def test_ca_cert_requires_certificate_verification(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("CLICKHOUSE_CA_CERT", "/certs/ca.pem")
     monkeypatch.setenv("CLICKHOUSE_VERIFY", "false")
 
-    with pytest.raises(ValueError, match="CLICKHOUSE_CA_CERT.*CLICKHOUSE_VERIFY=true"):
+    with pytest.raises(
+        ValueError, match="CLICKHOUSE_CA_CERT.*CLICKHOUSE_VERIFY=true or CLICKHOUSE_VERIFY=proxy"
+    ):
         ClickHouseConfig()
 
 

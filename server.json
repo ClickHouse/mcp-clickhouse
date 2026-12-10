@@ -31,7 +31,7 @@
         },
         {
           "name": "CLICKHOUSE_PASSWORD",
-          "description": "Password for ClickHouse authentication. Required unless a client certificate uses the default or mutual TLS mode",
+          "description": "Password for ClickHouse authentication. Required unless a client certificate uses mutual TLS mode",
           "isRequired": false,
           "isSecret": true
         },
@@ -49,8 +49,8 @@
         },
         {
           "name": "CLICKHOUSE_VERIFY",
-          "description": "Verify SSL certificates",
-          "format": "boolean",
+          "description": "Verify ClickHouse server certificates. The proxy value keeps verification enabled and selects proxy TLS mode when CLICKHOUSE_TLS_MODE is unset",
+          "choices": ["true", "false", "proxy"],
           "default": "true",
           "isRequired": false
         },
@@ -144,7 +144,7 @@
         },
         {
           "name": "CLICKHOUSE_PASSWORD",
-          "description": "Password for ClickHouse authentication. Required unless a client certificate uses the default or mutual TLS mode",
+          "description": "Password for ClickHouse authentication. Required unless a client certificate uses mutual TLS mode",
           "isRequired": false,
           "isSecret": true
         },
@@ -162,8 +162,8 @@
         },
         {
           "name": "CLICKHOUSE_VERIFY",
-          "description": "Verify SSL certificates",
-          "format": "boolean",
+          "description": "Verify ClickHouse server certificates. The proxy value keeps verification enabled and selects proxy TLS mode when CLICKHOUSE_TLS_MODE is unset",
+          "choices": ["true", "false", "proxy"],
           "default": "true",
           "isRequired": false
         },

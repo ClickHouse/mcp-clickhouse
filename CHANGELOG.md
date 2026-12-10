@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- `CLICKHOUSE_SECURE` and `CLICKHOUSE_VERIFY` accept `1`, `on`, `true`, `y`, and `yes` for true, and `0`, `off`, `false`, `n`, and `no` for false. Previously, any supplied value besides case-insensitive `true`, including blanks, turned the flag off. Blank values now use the default `true`, and invalid values cause a startup error when ClickHouse is enabled. `CLICKHOUSE_VERIFY=proxy` now keeps certificate verification on and selects proxy TLS mode when `CLICKHOUSE_TLS_MODE` is unset. In proxy mode with a client certificate, ClickHouse uses Basic authentication and requires `CLICKHOUSE_PASSWORD`.
+
 ## 0.9.0 - 2026-12-03
 
 ### Changed

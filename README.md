@@ -786,14 +786,14 @@ parameters cannot set these keys, and a DSN cannot select the chdb backend. Use 
 top-level `host`, `port`, `username`, `password`, `database`, and `secure` overrides to change
 the connection. A forwarded DSN does not replace populated base connection fields or select
 TLS. It can fill empty fields and supply supported query parameters such as `query_limit`.
-`secure` and `verify` overrides accept booleans or the strings `true` and `false`.
-`verify` also accepts `proxy`, which behaves as
-`tls_mode: proxy` when `tls_mode` is unset and therefore uses Basic authentication with the
-environment password. A `secure` override selects the matching `https` or `http` interface and
-does not change the port. An explicit `interface` override must be `http` or `https` and agree
-with `secure`. After merging overrides, default and `mutual` client certificate modes omit the
-password. `proxy` and `strict` modes use Basic authentication with the environment password
-unless the override supplies its own credentials.
+`secure` and `verify` overrides accept booleans or the same true and false spellings as
+`CLICKHOUSE_SECURE` and `CLICKHOUSE_VERIFY`. Strings are trimmed and case-insensitive.
+`verify` also accepts `proxy`, which keeps certificate verification enabled and selects
+`tls_mode: proxy` when `tls_mode` is unset. A `secure` override selects the matching
+`https` or `http` interface and does not change the port. An explicit `interface` override
+must be `http` or `https` and agree with `secure`. After merging overrides, mutual TLS mode
+with a client certificate omits the password. `proxy` and `strict` modes use Basic
+authentication with the environment password unless the override supplies its own credentials.
 
 Treat these overrides as trusted middleware input. Middleware must authenticate and authorize
 request-derived values before setting them. Use `serializable=False` so FastMCP keeps the
@@ -886,13 +886,14 @@ mcp-clickhouse requires clickhouse-connect 1.x, starting with 1.7.0.
 * `CLICKHOUSE_HOST`: The hostname of your ClickHouse server (database endpoint, not the MCP server bind address)
 * `CLICKHOUSE_USER`: The username for **ClickHouse** authentication
 * `CLICKHOUSE_PASSWORD`: The password for **ClickHouse** authentication
-  * Required unless `CLICKHOUSE_CLIENT_CERT` uses the default or `"mutual"` TLS mode
-  * In default or `"mutual"` mode, certificate authentication is used and the password is not sent
+  * Required unless `CLICKHOUSE_CLIENT_CERT` uses `"mutual"` TLS mode. Mutual mode uses certificate authentication and omits the password.
 
 > [!CAUTION]
 > It is important to treat your MCP database user as you would any external client connecting to your database, granting only the minimum necessary privileges required for its operation. The use of default or administrative users should be strictly avoided at all times.
 
 ##### Optional Variables
+
+`CLICKHOUSE_SECURE` and `CLICKHOUSE_VERIFY` both accept `1`, `on`, `true`, `y`, and `yes` for true, and `0`, `off`, `false`, `n`, and `no` for false. Values are trimmed and case-insensitive. Blank values are treated as unset. `CLICKHOUSE_VERIFY` also accepts `proxy`. Invalid values cause a startup error when ClickHouse is enabled.
 
 * `CLICKHOUSE_PORT`: HTTP interface port of your ClickHouse server
   * Default: `8443` if `CLICKHOUSE_SECURE=true`, `8123` if `CLICKHOUSE_SECURE=false`
@@ -913,6 +914,7 @@ mcp-clickhouse requires clickhouse-connect 1.x, starting with 1.7.0.
 * `CLICKHOUSE_VERIFY`: Enable/disable SSL certificate verification for the **ClickHouse** HTTPS connection
   * Default: `"true"`
   * Set to `"false"` to disable certificate verification (not recommended for production)
+  * Set to `"proxy"` to keep certificate verification enabled and select proxy TLS mode when `CLICKHOUSE_TLS_MODE` is unset.
   * TLS certificates: The package uses your operating system trust store via `truststore.inject_into_ssl()` at startup. Python's default SSL handling is used if injection is disabled with `MCP_CLICKHOUSE_TRUSTSTORE_DISABLE=1` or fails.
 * `MCP_CLICKHOUSE_TRUSTSTORE_DISABLE`: Disable the process-wide operating system trust store integration for TLS
   * Default: unset (trust store integration is enabled)
@@ -921,7 +923,7 @@ mcp-clickhouse requires clickhouse-connect 1.x, starting with 1.7.0.
 * `CLICKHOUSE_CA_CERT`: Path to a PEM CA certificate bundle for the **ClickHouse** HTTPS connection
   * Default: None (uses the operating system trust store unless truststore injection is disabled or fails)
   * Use this by itself when a ClickHouse server or private proxy presents a certificate signed by a private CA. This changes server certificate verification and does not enable client certificate authentication.
-  * Requires `CLICKHOUSE_SECURE=true` and `CLICKHOUSE_VERIFY=true`
+  * Requires `CLICKHOUSE_SECURE=true` and either `CLICKHOUSE_VERIFY=true` or `CLICKHOUSE_VERIFY=proxy`.
 * `CLICKHOUSE_CLIENT_CERT`: Path to a PEM client certificate for the **ClickHouse** HTTPS connection
   * Default: None
   * The file may also contain the private key. Otherwise set `CLICKHOUSE_CLIENT_CERT_KEY`.
@@ -931,13 +933,13 @@ mcp-clickhouse requires clickhouse-connect 1.x, starting with 1.7.0.
   * Optional when the private key is included in the client certificate file
   * Cannot be used without `CLICKHOUSE_CLIENT_CERT`
 * `CLICKHOUSE_TLS_MODE`: How clickhouse-connect uses `CLICKHOUSE_CLIENT_CERT`
-  * Default: None, which behaves as `"mutual"` when a client certificate is set
+  * If unset with a client certificate, the mode defaults to `"mutual"`, or to `"proxy"` with `CLICKHOUSE_VERIFY=proxy`.
   * `"mutual"`: Use the client certificate for ClickHouse X.509 user authentication. `CLICKHOUSE_PASSWORD` is optional and is not sent.
   * `"proxy"`: Present the client certificate to a TLS-terminating proxy, then use ClickHouse Basic authentication. `CLICKHOUSE_PASSWORD` is required.
   * `"strict"`: Present the client certificate because the ClickHouse server requires one at the TLS layer, then use ClickHouse Basic authentication. `CLICKHOUSE_PASSWORD` is required. This mode does not strengthen server certificate verification. `CLICKHOUSE_VERIFY` controls that verification.
   * clickhouse-connect treats `"proxy"` and `"strict"` identically. The two names document intent.
   * Values are trimmed and case-insensitive. A blank value is treated as unset. Other values are rejected before a ClickHouse client is created, on the first ClickHouse tool call or `/health` probe.
-  * Requires `CLICKHOUSE_CLIENT_CERT`. All client certificate options require `CLICKHOUSE_SECURE=true`.
+  * Setting `CLICKHOUSE_TLS_MODE` explicitly requires `CLICKHOUSE_CLIENT_CERT`. All client certificate options require `CLICKHOUSE_SECURE=true`.
 * `CLICKHOUSE_SERVER_HOST_NAME`: Server hostname for SNI override and certificate validation on the **ClickHouse** connection
   * Default: None (uses the connection hostname)
   * This is useful when connecting through proxies or load balancers where the certificate hostname differs from the connection hostname. When set, this hostname will be used for both SNI (Server Name Indication) during the TLS handshake and for certificate hostname validation.
@@ -1187,7 +1189,7 @@ CLICKHOUSE_SECURE=true
 CLICKHOUSE_CLIENT_CERT=/run/secrets/clickhouse-client.pem
 CLICKHOUSE_CLIENT_CERT_KEY=/run/secrets/clickhouse-client-key.pem
 # CLICKHOUSE_CA_CERT=/run/secrets/clickhouse-ca.pem  # Only for a private server CA
-# CLICKHOUSE_TLS_MODE=mutual  # Optional. This is the default with a client certificate.
+# CLICKHOUSE_TLS_MODE=mutual  # Default with a client certificate unless CLICKHOUSE_VERIFY=proxy.
 ```
 
 For a client certificate required by a strict TLS server while ClickHouse uses Basic
