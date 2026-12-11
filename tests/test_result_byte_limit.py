@@ -84,7 +84,7 @@ def test_rows_are_removed_when_truncation_metadata_needs_space(encoder):
     assert len(result.encode("utf-8")) <= 110
 
 
-def test_escaped_unicode_and_large_integer_rows_remain_complete(encoder):
+def test_unicode_and_large_integer_rows_remain_complete(encoder):
     rows = [["\u4e2d\u6587\U0001f525", 2**63], ["\U0001f525" * 1000, 2**63]]
     result, _ = _serialize_limited_query_result(["text", "id"], rows, 220)
     parsed = json.loads(result)
