@@ -173,6 +173,27 @@ def test_unsupported_dict_keys_still_fail(serialize):
         serialize({("unsupported",): "value"})
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\uff7a\uff78\uff7b\uff9d\uff9c\uff76\uff84\uff9e\uff98\uff93\uff93\uff86\uff78",
+        "\u65e5\u672c\u8a9e\u306e\u5546\u54c1\u540d",
+        "caf\u00e9 \u00fcber",
+        "\U0001f525",
+    ],
+    ids=["half-width-katakana", "cjk", "latin", "emoji"],
+)
+def test_non_ascii_text_is_returned_as_characters(serialize, text):
+    result = serialize({"rows": [[text, 1 << 63]]})
+
+    assert result == '{"rows": [["' + text + '", "' + str(1 << 63) + '"]]}'
+    assert json.loads(result) == {"rows": [[text, str(1 << 63)]]}
+
+
+def test_json_syntax_and_control_characters_stay_escaped(serialize):
+    assert serialize(['"\\\n\t\x00']) == r'["\"\\\n\t\u0000"]'
+
+
 @pytest.mark.asyncio
 async def test_registered_run_query_returns_exact_integer_boundary_text():
     class FakeClient:
@@ -207,6 +228,28 @@ async def test_registered_run_query_returns_exact_integer_boundary_text():
             result = await client.call_tool("run_query", {"query": "SELECT boundaries"})
 
     assert result.content[0].text == expected
+
+
+@pytest.mark.asyncio
+async def test_registered_run_query_returns_non_ascii_text_unescaped():
+    name = "\uff7a\uff78\uff7b\uff9d\uff9c\uff76\uff84\uff9e\uff98\uff93\uff93\uff86\uff78"
+
+    class FakeClient:
+        server_settings = {}
+
+        def query(self, _query, settings, parameters=None):
+            return SimpleNamespace(column_names=["product_name"], result_rows=[(name,)])
+
+    entry = SimpleNamespace(client=FakeClient())
+
+    with (
+        patch("mcp_clickhouse.mcp_server._clickhouse_clients._acquire_clickhouse_client", return_value=entry),
+        patch("mcp_clickhouse.mcp_server._clickhouse_clients._release_client_entry"),
+    ):
+        async with Client(mcp) as client:
+            result = await client.call_tool("run_query", {"query": "SELECT product_name"})
+
+    assert result.content[0].text == '{"columns": ["product_name"], "rows": [["' + name + '"]]}'
 
 
 def test_chdb_tool_serializes_nested_wide_integers():

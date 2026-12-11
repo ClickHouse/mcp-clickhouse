@@ -93,6 +93,16 @@ def test_escaped_unicode_and_large_integer_rows_remain_complete(encoder):
     assert len(result.encode("utf-8")) <= 220
 
 
+def test_budget_counts_unescaped_utf8_bytes(encoder):
+    text = "\uff93\uff93\uff86\uff78" * 10
+    expected = '{"columns": ["name"], "rows": [["' + text + '"]]}'
+    size = len(expected.encode("utf-8"))
+
+    assert _serialize_limited_query_result(["name"], iter([[text]]), size) == (expected, False)
+    _, truncated = _serialize_limited_query_result(["name"], iter([[text]]), size - 1)
+    assert truncated
+
+
 def test_a_single_oversized_row_returns_an_explicit_empty_prefix(encoder):
     result, _ = _serialize_limited_query_result(["value"], [["x" * 1000]], 110)
     assert json.loads(result)["rows"] == []

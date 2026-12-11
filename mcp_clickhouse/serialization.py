@@ -63,6 +63,7 @@ def _serialize_tool_result_with_simplejson(obj: Any) -> str:
     return simplejson.dumps(
         obj,
         default=str,
+        ensure_ascii=False,
         bigint_as_string=True,
         allow_nan=True,
         use_decimal=False,
@@ -72,7 +73,7 @@ def _serialize_tool_result_with_simplejson(obj: Any) -> str:
 
 
 def _serialize_tool_result_with_stdlib(obj: Any) -> str:
-    return json.dumps(_stringify_unsafe_integers(obj), default=str)
+    return json.dumps(_stringify_unsafe_integers(obj), default=str, ensure_ascii=False)
 
 
 # The pure Python simplejson encoder is slower than the stdlib fallback.

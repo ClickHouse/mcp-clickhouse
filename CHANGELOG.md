@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- Tool results now keep non-ASCII text, such as Japanese, Chinese, Korean, accented Latin, and emoji, as UTF-8 characters instead of `\uXXXX` escapes. Models no longer have to decode escapes, which caused misread values. `CLICKHOUSE_MCP_MAX_RESULT_BYTES` now counts the UTF-8 size of these characters, so a CJK character uses 3 bytes instead of 6. Clients that assumed ASCII-only tool results must accept UTF-8 text. ([#282](https://github.com/ClickHouse/mcp-clickhouse/issues/282))
+
 ### Fixed
 
 - `CLICKHOUSE_SECURE` and `CLICKHOUSE_VERIFY` accept `1`, `on`, `true`, `y`, and `yes` for true, and `0`, `off`, `false`, `n`, and `no` for false. Previously, any supplied value besides case-insensitive `true`, including blanks, turned the flag off. Blank values now use the default `true`, and invalid values cause a startup error when ClickHouse is enabled. `CLICKHOUSE_VERIFY=proxy` now keeps certificate verification on and selects proxy TLS mode when `CLICKHOUSE_TLS_MODE` is unset. In proxy mode with a client certificate, ClickHouse uses Basic authentication and requires `CLICKHOUSE_PASSWORD`.
