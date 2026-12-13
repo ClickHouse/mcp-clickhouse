@@ -170,6 +170,27 @@ async def test_list_tables_with_like_filter(mcp_server, setup_test_database):
 
 
 @pytest.mark.asyncio
+async def test_list_tables_without_create_table_query(mcp_server, setup_test_database):
+    """Test that list_tables can omit create_table_query and keep column metadata."""
+    test_db, test_table, _ = setup_test_database
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "list_tables",
+            {"database": test_db, "like": test_table, "include_create_table_query": False},
+        )
+
+        response = json.loads(result.content[0].text)
+
+        tables = response["tables"]
+        assert len(tables) == 1
+        assert tables[0]["name"] == test_table
+        assert tables[0]["create_table_query"] is None
+        assert tables[0]["engine_full"]
+        assert len(tables[0]["columns"]) > 0
+
+
+@pytest.mark.asyncio
 async def test_list_tables_with_not_like_filter(mcp_server, setup_test_database):
     """Test the list_tables tool with NOT LIKE filter."""
     test_db, _, test_table2 = setup_test_database

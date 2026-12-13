@@ -37,7 +37,7 @@ class Table:
     database: str
     name: str
     engine: str
-    create_table_query: str
+    create_table_query: Optional[str]
     dependencies_database: str
     dependencies_table: str
     engine_full: str
@@ -109,6 +109,7 @@ def get_paginated_table_data(
     start_idx: int,
     page_size: int,
     include_detailed_columns: bool = True,
+    include_create_table_query: bool = True,
 ) -> tuple[List[Table], int, bool]:
     """Get detailed information for a page of tables.
 
@@ -119,6 +120,7 @@ def get_paginated_table_data(
         start_idx: Starting index for pagination
         page_size: Number of tables per page
         include_detailed_columns: Whether to include detailed column metadata (default: True)
+        include_create_table_query: Whether to include create_table_query (default: True)
 
     Returns:
         Tuple of (list of Table objects, end index, has more pages)
@@ -129,8 +131,11 @@ def get_paginated_table_data(
     if not current_page_table_names:
         return [], end_idx, False
 
+    create_table_query = (
+        "create_table_query" if include_create_table_query else "NULL AS create_table_query"
+    )
     query = f"""
-        SELECT database, name, engine, create_table_query, dependencies_database,
+        SELECT database, name, engine, {create_table_query}, dependencies_database,
                dependencies_table, engine_full, sorting_key, primary_key, total_rows,
                total_bytes, total_bytes_uncompressed, parts, active_parts, total_marks, comment
         FROM system.tables
@@ -168,6 +173,7 @@ def _prepare_page_token(
     table_names: List[str],
     end_idx: int,
     include_detailed_columns: bool,
+    include_create_table_query: bool = True,
 ) -> _PendingPageToken:
     """Prepare a page token without making it available to clients."""
     return _PendingPageToken(
@@ -179,6 +185,7 @@ def _prepare_page_token(
             "table_names": table_names,
             "start_idx": end_idx,
             "include_detailed_columns": include_detailed_columns,
+            "include_create_table_query": include_create_table_query,
         },
     )
 
@@ -191,6 +198,7 @@ def _list_tables_impl(
     page_token: Optional[str],
     page_size: int,
     include_detailed_columns: bool,
+    include_create_table_query: bool = True,
     claimed_page_state: object = None,
 ) -> _PreparedListTablesResult:
     """Inner implementation of list_tables, separated for retry logic."""
@@ -205,12 +213,19 @@ def _list_tables_impl(
             start_idx,
             page_size,
             include_detailed_columns,
+            include_create_table_query,
         )
 
         pending_page_token = None
         if has_more:
             pending_page_token = _prepare_page_token(
-                database, like, not_like, table_names, end_idx, include_detailed_columns
+                database,
+                like,
+                not_like,
+                table_names,
+                end_idx,
+                include_detailed_columns,
+                include_create_table_query,
             )
         next_page_token = pending_page_token.token if pending_page_token else None
 
@@ -239,12 +254,19 @@ def _list_tables_impl(
         start_idx,
         page_size,
         include_detailed_columns,
+        include_create_table_query,
     )
 
     pending_page_token = None
     if has_more:
         pending_page_token = _prepare_page_token(
-            database, like, not_like, table_names, end_idx, include_detailed_columns
+            database,
+            like,
+            not_like,
+            table_names,
+            end_idx,
+            include_detailed_columns,
+            include_create_table_query,
         )
     next_page_token = pending_page_token.token if pending_page_token else None
 
@@ -325,6 +347,7 @@ class _Metadata:
         table_names: List[str],
         end_idx: int,
         include_detailed_columns: bool,
+        include_create_table_query: bool = True,
     ) -> str:
         """Create a new page token and store it in the cache.
 
@@ -335,6 +358,7 @@ class _Metadata:
             table_names: List of all table names
             end_idx: Index to start from for the next page
             include_detailed_columns: Whether to include detailed column metadata
+            include_create_table_query: Whether to include create_table_query
 
         Returns:
             New page token
@@ -346,6 +370,7 @@ class _Metadata:
             table_names,
             end_idx,
             include_detailed_columns,
+            include_create_table_query,
         )
         self._commit_page_token(pending_page_token)
         return pending_page_token.token
@@ -365,6 +390,7 @@ class _Metadata:
         like: Optional[str],
         not_like: Optional[str],
         include_detailed_columns: bool,
+        include_create_table_query: bool = True,
     ) -> Optional[dict[str, Any]]:
         """Claim a matching page token and leave a mismatched token untouched."""
         mismatch = False
@@ -377,11 +403,13 @@ class _Metadata:
                 self.table_pagination_cache.pop(page_token, None)
                 return None
             cached_include_detailed = state.get("include_detailed_columns", True)
+            cached_include_create_table_query = state.get("include_create_table_query", True)
             mismatch = (
                 state["database"] != database
                 or state["like"] != like
                 or state["not_like"] != not_like
                 or cached_include_detailed != include_detailed_columns
+                or cached_include_create_table_query != include_create_table_query
             )
             if not mismatch:
                 return self.table_pagination_cache.pop(page_token)
@@ -409,6 +437,7 @@ class _Metadata:
         page_token: Optional[str] = None,
         page_size: Annotated[int, Field(gt=0)] = 50,
         include_detailed_columns: bool = True,
+        include_create_table_query: bool = True,
     ) -> str:
         """List available ClickHouse tables in a database, including schema, comment,
         row count, and column count.
@@ -424,8 +453,12 @@ class _Metadata:
             page_token: Single-use token from a previous call, retained for up to one hour
             page_size: Number of tables to return per page (default: 50, must be greater than 0)
             include_detailed_columns: Whether to include detailed column metadata (default: True).
-                When False, the columns array will be empty but create_table_query still contains
-                all column information. This reduces payload size for large schemas.
+                When False, the columns array will be empty. This reduces payload size for large
+                schemas.
+            include_create_table_query: Whether to include the full CREATE statement of each
+                table (default: True). When False, create_table_query is null. Long DEFAULT and
+                MATERIALIZED expressions can make it the largest part of the response. Use
+                SHOW CREATE TABLE through run_query for the tables you need.
 
         Returns:
             A JSON-encoded string of an object containing:
@@ -444,6 +477,7 @@ class _Metadata:
             page_token,
             page_size,
             include_detailed_columns,
+            include_create_table_query,
         )
 
     def _list_tables_with_config(
@@ -455,6 +489,7 @@ class _Metadata:
         page_token: Optional[str],
         page_size: int,
         include_detailed_columns: bool,
+        include_create_table_query: bool = True,
         claimed_page_state: object = _CLAIM_PAGE_TOKEN_IN_WORKER,
     ) -> str | _PreparedListTablesResult:
         """List tables with a resolved client configuration."""
@@ -470,6 +505,7 @@ class _Metadata:
                     like,
                     not_like,
                     include_detailed_columns,
+                    include_create_table_query,
                 )
                 if page_token
                 else None
@@ -477,13 +513,15 @@ class _Metadata:
 
         logger.info(
             "Listing tables in database '%s' with like=%s, not_like=%s, "
-            "page_token=%s, page_size=%s, include_detailed_columns=%s",
+            "page_token=%s, page_size=%s, include_detailed_columns=%s, "
+            "include_create_table_query=%s",
             database,
             like,
             not_like,
             page_token,
             page_size,
             include_detailed_columns,
+            include_create_table_query,
         )
 
         try:
@@ -500,6 +538,7 @@ class _Metadata:
                         page_token,
                         page_size,
                         include_detailed_columns,
+                        include_create_table_query,
                         claimed_page_state,
                     )
                     break
@@ -538,6 +577,7 @@ class _Metadata:
         page_token: Optional[str] = None,
         page_size: Annotated[int, Field(gt=0)] = 50,
         include_detailed_columns: bool = True,
+        include_create_table_query: bool = True,
     ) -> str:
         overrides = await clients._get_client_config_overrides_for_tool()
         config = clients._resolve_client_config(overrides)
@@ -548,6 +588,7 @@ class _Metadata:
                 like,
                 not_like,
                 include_detailed_columns,
+                include_create_table_query,
             )
             if page_token
             else None
@@ -563,6 +604,7 @@ class _Metadata:
                 page_token,
                 page_size,
                 include_detailed_columns,
+                include_create_table_query,
                 claimed_page_state,
             )
             prepared_result = await asyncio.wrap_future(future)

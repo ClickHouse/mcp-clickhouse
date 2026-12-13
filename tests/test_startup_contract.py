@@ -667,13 +667,13 @@ def test_entrypoint_keeps_independent_clickhouse_owners(isolated_package, entryp
                     if mode != "sync":
                         submit.assert_called_once_with(
                             owner._list_tables_with_config, config, "database", None, None,
-                            shared_page_token, 1, True, before[index][shared_page_token],
+                            shared_page_token, 1, True, True, before[index][shared_page_token],
                         )
                     result = json.loads(result)
                     acquire.assert_called_once_with(config)
                     release.assert_called_once_with(next(iter(manager.cache.values())))
                     fetch.assert_not_called()
-                    page.assert_called_once_with(cached, "database", names, 1, 1, True)
+                    page.assert_called_once_with(cached, "database", names, 1, 1, True, True)
                 next_token = result["next_page_token"]
                 assert result == {"tables": [], "total_tables": 3, "next_page_token": next_token}
                 assert shared_page_token not in cache

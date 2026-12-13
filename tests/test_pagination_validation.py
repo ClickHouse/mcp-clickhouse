@@ -47,6 +47,19 @@ async def test_list_tables_page_size_schema_requires_positive_value():
     assert "one hour" in list_tables_tool.description
 
 
+@pytest.mark.asyncio
+async def test_list_tables_schema_advertises_create_table_query_option():
+    """Expose the create_table_query opt-out to MCP clients."""
+    async with Client(mcp) as client:
+        tools = await client.list_tools()
+
+    list_tables_tool = next(tool for tool in tools if tool.name == "list_tables")
+    option_schema = list_tables_tool.input_schema["properties"]["include_create_table_query"]
+
+    assert option_schema["type"] == "boolean"
+    assert option_schema["default"] is True
+
+
 def test_duplicate_page_token_has_only_one_concurrent_claim():
     barrier = threading.Barrier(2)
     start_indexes = []
@@ -62,7 +75,7 @@ def test_duplicate_page_token_has_only_one_concurrent_claim():
         True,
     )
 
-    def paginated_data(_client, _database, _table_names, start_idx, _page_size, _details):
+    def paginated_data(_client, _database, _table_names, start_idx, _page_size, *_options):
         with start_indexes_lock:
             start_indexes.append(start_idx)
         barrier.wait(timeout=1)
@@ -110,12 +123,13 @@ def test_duplicate_page_token_has_only_one_concurrent_claim():
 
 
 @pytest.mark.parametrize(
-    ("database", "like", "not_like", "include_detailed_columns"),
+    ("database", "like", "not_like", "include_detailed_columns", "include_create_table_query"),
     [
-        ("other_database", None, None, True),
-        ("database", "other%", None, True),
-        ("database", None, "other%", True),
-        ("database", None, None, False),
+        ("other_database", None, None, True, True),
+        ("database", "other%", None, True, True),
+        ("database", None, "other%", True, True),
+        ("database", None, None, False, True),
+        ("database", None, None, True, False),
     ],
 )
 def test_page_token_mismatch_retains_original_token(
@@ -123,6 +137,7 @@ def test_page_token_mismatch_retains_original_token(
     like,
     not_like,
     include_detailed_columns,
+    include_create_table_query,
 ):
     with _metadata.table_pagination_cache_lock:
         table_pagination_cache.clear()
@@ -167,6 +182,7 @@ def test_page_token_mismatch_retains_original_token(
                     token,
                     1,
                     include_detailed_columns,
+                    include_create_table_query,
                 )
             )
 
@@ -204,7 +220,7 @@ def test_mismatch_failure_cannot_restore_token_after_valid_caller_consumes_it():
         MagicMock(client=MagicMock()),
     ]
 
-    def paginated_data(_client, database, _table_names, start_idx, _page_size, _details):
+    def paginated_data(_client, database, _table_names, start_idx, _page_size, *_options):
         if database == "wrong_database":
             assert start_idx == 0
             mismatch_page_started.set()
@@ -334,7 +350,7 @@ def test_page_token_cursor_survives_connection_retry():
     entries = [MagicMock(client=client) for client in clients]
     start_indexes = []
 
-    def paginated_data(_client, _database, _table_names, start_idx, _page_size, _details):
+    def paginated_data(_client, _database, _table_names, start_idx, _page_size, *_options):
         start_indexes.append(start_idx)
         if len(start_indexes) == 1:
             raise ConnectionError("connection failed")
@@ -391,7 +407,7 @@ def test_page_token_is_restored_after_final_page_fetch_failure():
     entries = [MagicMock(client=client) for client in clients]
     start_indexes = []
 
-    def fail_page_fetch(_client, _database, _table_names, start_idx, _page_size, _details):
+    def fail_page_fetch(_client, _database, _table_names, start_idx, _page_size, *_options):
         start_indexes.append(start_idx)
         raise ConnectionError("connection failed")
 
@@ -448,7 +464,7 @@ async def test_cancelled_mcp_call_does_not_commit_page_cursor(resume_from_token)
         with _metadata.table_pagination_cache_lock:
             original_state = dict(table_pagination_cache[page_token])
 
-    def blocked_page(_client, _database, _table_names, start_idx, _page_size, _details):
+    def blocked_page(_client, _database, _table_names, start_idx, _page_size, *_options):
         page_started.set()
         try:
             assert release_page.wait(timeout=2)
