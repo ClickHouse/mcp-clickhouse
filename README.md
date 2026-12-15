@@ -717,10 +717,12 @@ Look up only the tables the task needs, with one query on `system.columns` (data
 table, name, type, comment) rather than listing every table, and write each table as
 `<database>.<table>`.
 
-You also have Loom, a memory shared with other agents. Before you explore the
-database, search Loom for what earlier sessions learned about it: metric definitions,
-join paths, gotchas such as units, and queries that worked. Read every memory it
-returns that bears on the task. Treat a recalled fact as a lead, not as truth: before
+You also have Loom, a memory shared with other agents that holds what earlier sessions
+learned about the database: metric definitions, join paths, gotchas such as units, and
+queries that worked. Loom's server instructions carry the memories it recalled at
+session start; if they do not cover the task, search Loom before you explore the
+database, and read every memory it returns that bears on the task. Treat a recalled
+fact as a lead, not as truth: before
 you rely on it, include the tables it names in your schema lookup. In the same message
 as the query that answers the task, save what a future session would need and could
 not read from the schema itself, one fact per memory, under a key such as
@@ -740,12 +742,13 @@ turned out wrong. Never save query results, row values or personal data.
   from `system.columns`, so when a column changes meaning without changing its name, say
   so in a column comment (`ALTER TABLE ... COMMENT COLUMN`): the comment is what reaches
   the agent.
-- **It does not make a session cheaper or faster.** Loom's tool descriptions travel with
-  every request, the agent spends a call recalling, and it writes what it saves. A
-  session that is handed the same context in its prompt or in `AGENTS.ROOT` costs less
-  and finishes sooner. Memory pays off when nobody restates or curates that context. The
-  largest saving in discovery comes from the first paragraph above, with or without
-  memory.
+- **It does not make a session cheaper.** Loom's tool descriptions travel with every
+  request, and the agent writes what it saves. A session that is handed the same context
+  in its prompt or in `AGENTS.ROOT` costs less and finishes sooner. Against a session
+  with no context, a Loom session costs about a tenth more and finishes about as fast,
+  and it is the one that gets the answer right. Memory pays off when nobody restates or
+  curates that context. The largest saving in discovery comes from the first paragraph
+  above, with or without memory.
 - **It does not tell a rule from a guess, and it does not replace `AGENTS.ROOT`.** An agent
   that was never told a rule may guess it and save the guess, and the next agent reads
   that memory as fact. [`AGENTS.ROOT`](#agents-schema-discovery) holds what a team
