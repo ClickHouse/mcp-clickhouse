@@ -732,20 +732,15 @@ data.
   and to correct every memory that repeats it. That check sees what `list_tables`
   returns, so when a column changes meaning without changing its name, say so in a
   column comment (`ALTER TABLE ... COMMENT COLUMN`): the comment is what reaches the agent.
-- **It does not tell a rule from a guess.** An agent that was never told a rule may guess
-  it and save the guess, and the next agent reads that memory as fact. A rule the schema
-  does not show belongs where agents read it but do not write it, such as `AGENTS.ROOT`.
 - **It does not make a session cheaper by itself.** Loom's tool descriptions travel with
   every request, and recalling and saving take turns of their own. What it saves is the
   user repeating context and the agent rediscovering it.
-- **It does not replace `AGENTS.ROOT`.** `AGENTS.ROOT` holds what a team publishes and
-  reviews, such as dbt or LookML metadata. Loom holds what agents learn while they work
-  and write themselves. Put a definition the team owns in `AGENTS.ROOT`; let Loom keep
-  the rest.
-
-[examples/loom_memory](examples/loom_memory/run.py) runs Claude Code against a seeded
-database with and without Loom, with the definition restated, and with `AGENTS.ROOT`, and
-grades each answer against SQL ground truth, including after a schema change.
+- **It does not tell a rule from a guess, and it does not replace `AGENTS.ROOT`.** An agent
+  that was never told a rule may guess it and save the guess, and the next agent reads
+  that memory as fact. [`AGENTS.ROOT`](#agents-schema-discovery) holds what a team
+  publishes and reviews, such as dbt or LookML metadata, and agents read it without
+  writing it. Put a rule the schema does not show there, and let Loom keep what agents
+  learn while they work.
 
 ## Custom Middleware
 

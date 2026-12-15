@@ -172,6 +172,3 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
-
-# Ledgers from examples/loom_memory/run.py
-examples/loom_memory/results/
