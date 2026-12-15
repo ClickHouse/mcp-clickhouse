@@ -257,6 +257,10 @@ class TestPagination(unittest.TestCase):
         ))
         self.assertEqual(len(result2["tables"]), 3)
 
+        page1_names = {table["name"] for table in result1["tables"]}
+        page2_names = {table["name"] for table in result2["tables"]}
+        self.assertTrue(page1_names.isdisjoint(page2_names))
+
         for table in result1["tables"] + result2["tables"]:
             self.assertIn("create_table_query", table)
             self.assertIsNone(table["create_table_query"])

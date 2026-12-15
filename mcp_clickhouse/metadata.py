@@ -173,7 +173,7 @@ def _prepare_page_token(
     table_names: List[str],
     end_idx: int,
     include_detailed_columns: bool,
-    include_create_table_query: bool = True,
+    include_create_table_query: bool,
 ) -> _PendingPageToken:
     """Prepare a page token without making it available to clients."""
     return _PendingPageToken(
@@ -198,7 +198,7 @@ def _list_tables_impl(
     page_token: Optional[str],
     page_size: int,
     include_detailed_columns: bool,
-    include_create_table_query: bool = True,
+    include_create_table_query: bool,
     claimed_page_state: object = None,
 ) -> _PreparedListTablesResult:
     """Inner implementation of list_tables, separated for retry logic."""
@@ -390,7 +390,7 @@ class _Metadata:
         like: Optional[str],
         not_like: Optional[str],
         include_detailed_columns: bool,
-        include_create_table_query: bool = True,
+        include_create_table_query: bool,
     ) -> Optional[dict[str, Any]]:
         """Claim a matching page token and leave a mismatched token untouched."""
         mismatch = False
@@ -453,8 +453,9 @@ class _Metadata:
             page_token: Single-use token from a previous call, retained for up to one hour
             page_size: Number of tables to return per page (default: 50, must be greater than 0)
             include_detailed_columns: Whether to include detailed column metadata (default: True).
-                When False, the columns array will be empty. This reduces payload size for large
-                schemas.
+                When False, the columns array will be empty but create_table_query still contains
+                all column information unless include_create_table_query is also False. This
+                reduces payload size for large schemas.
             include_create_table_query: Whether to include the full CREATE statement of each
                 table (default: True). When False, create_table_query is null. Long DEFAULT and
                 MATERIALIZED expressions can make it the largest part of the response. Use

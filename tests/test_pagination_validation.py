@@ -312,6 +312,7 @@ def test_restored_page_token_keeps_original_expiration_deadline():
             None,
             None,
             True,
+            True,
         )
         assert state is not None
         _metadata._restore_page_token(token, state)
@@ -325,6 +326,7 @@ def test_restored_page_token_keeps_original_expiration_deadline():
                 "database",
                 None,
                 None,
+                True,
                 True,
             )
             is None

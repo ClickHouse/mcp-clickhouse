@@ -51,7 +51,7 @@ With writes enabled, it advertises possible destructive changes even when
     * `like` / `not_like` (string): Apply `LIKE` or `NOT LIKE` filters to table names.
     * `page_token` (string): Single-use token returned by a previous call. It is retained for up to one hour.
     * `page_size` (int, default `50`): Number of tables returned per page; must be greater than `0`.
-    * `include_detailed_columns` (bool, default `true`): When `false`, omits column metadata for lighter responses.
+    * `include_detailed_columns` (bool, default `true`): When `false`, omits column metadata for lighter responses. `create_table_query` still contains the column definitions unless `include_create_table_query` is also `false`.
     * `include_create_table_query` (bool, default `true`): When `false`, returns `create_table_query` as `null`. Use it on schemas with long `DEFAULT` or `MATERIALIZED` expressions, where the DDL is often the largest part of the response, and fetch the DDL of specific tables with `SHOW CREATE TABLE` through `run_query`.
   * Response shape:
     * `tables`: Array of table objects for the current page.
