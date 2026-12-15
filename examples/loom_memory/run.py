@@ -101,8 +101,9 @@ LOOM_GUIDANCE = (
     "recalled fact as a lead, not as truth: check the tables and columns it names "
     "against the live schema before you rely on it. Before you finish, save what a "
     "future session would need and could not read from the schema itself, one fact per "
-    "memory, under a key such as `clickhouse/<database>/<topic>`, and update a fact that "
-    "turned out wrong. Never save query results, row values or personal data."
+    "memory, under a key such as `clickhouse/<database>/<topic>`. When a fact turned out "
+    "wrong, search Loom for it and update every memory that repeats it. Never save query "
+    "results, row values or personal data."
 )
 DISCOVERY_SQL = re.compile(
     r"^\s*(DESCRIBE|DESC|SHOW|EXISTS)\b|system\.(columns|tables|databases)", re.I
