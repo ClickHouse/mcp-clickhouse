@@ -665,6 +665,84 @@ Note: Make sure to use the full path to the Python executable or the `mcp-clickh
 - `which python3` for the Python executable
 - `which mcp-clickhouse` for the installed script
 
+## Persistent memory with Loom
+
+This server keeps nothing between sessions. An agent that works out how a metric is
+computed, which table holds a flag, or that a column stores cents has to work it out
+again in its next session. [Loom](https://github.com/ClickHouse/loom) is an MCP memory
+server: connect it next to this one and the agent can save what it learned about a
+database, then recall it in a later session or from another agent. The two servers
+do not talk to each other, and this server needs no configuration change.
+
+### Connect both servers
+
+In Claude Code, for example, a project's `.mcp.json` lists both:
+
+```json
+{
+  "mcpServers": {
+    "mcp-clickhouse": {
+      "command": "uv",
+      "args": ["run", "--with", "mcp-clickhouse", "--python", "3.12", "mcp-clickhouse"],
+      "env": {
+        "CLICKHOUSE_HOST": "<clickhouse-host>",
+        "CLICKHOUSE_USER": "<clickhouse-user>",
+        "CLICKHOUSE_PASSWORD": "<clickhouse-password>"
+      }
+    },
+    "loom": {
+      "type": "http",
+      "url": "https://<loom-host>/mcp",
+      "headers": { "Authorization": "Bearer ${LOOM_API_KEY}" }
+    }
+  }
+}
+```
+
+Loom's [MCP client guide](https://github.com/ClickHouse/loom/blob/main/docs/features/integrations/mcp-clients.md)
+covers other clients, including stdio-only ones. Agents share what they save when their
+Loom tokens grant the same namespace, for example tokens minted with
+`loom mint-token --subject <agent> --org <org> --namespaces <namespace> --roles writer`.
+
+### Tell the agent when to recall and save
+
+Add these lines to the agent's instructions (`AGENTS.md`, `CLAUDE.md` or the system
+prompt):
+
+```text
+You also have Loom, a memory shared with other agents. Before you explore the
+database, search Loom for what earlier sessions learned about it: metric definitions,
+join paths, gotchas such as units, and queries that worked. Treat a recalled fact as
+a lead, not as truth: check the tables and columns it names against the live schema
+before you rely on it. Before you finish, save what a future session would need and
+could not read from the schema itself, one fact per memory, under a key such as
+`clickhouse/<database>/<topic>`, and update a fact that turned out wrong. Never save
+query results, row values or personal data.
+```
+
+### What memory does not do
+
+- **It does not check ClickHouse grants.** Anyone who can read the Loom namespace can
+  read what was saved there, including a description of a table they cannot query.
+  ClickHouse still refuses the query itself. Pick a namespace whose readers may see the
+  schema it describes, and keep query results, row values and personal data out of it.
+- **It does not follow schema changes.** A memory says what was true when it was saved.
+  The instructions above tell the agent to check a recalled fact against the live schema
+  and to correct it. That check sees what `list_tables` returns, so when a column changes
+  meaning without changing its name, say so in a column comment
+  (`ALTER TABLE ... COMMENT COLUMN`): the comment is what reaches the agent.
+- **It does not make a session cheaper by itself.** Loom's tool descriptions travel with
+  every request, and recalling and saving take turns of their own. What it saves is the
+  user repeating context and the agent rediscovering it.
+- **It does not replace `AGENTS.ROOT`.** `AGENTS.ROOT` holds what a team publishes and
+  reviews, such as dbt or LookML metadata. Loom holds what agents learn while they work
+  and write themselves. Put a definition the team owns in `AGENTS.ROOT`; let Loom keep
+  the rest.
+
+[examples/loom_memory](examples/loom_memory/run.py) runs Claude Code against a seeded
+database with and without Loom, with the definition restated, and with `AGENTS.ROOT`, and
+grades each answer against SQL ground truth, including after a schema change.
+
 ## Custom Middleware
 
 You can add custom middleware to the MCP server without modifying the source code. FastMCP provides a middleware system that allows you to intercept and process MCP protocol messages (tool calls, resource reads, prompts, etc.).
