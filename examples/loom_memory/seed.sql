@@ -75,7 +75,7 @@ CREATE TABLE shop.web_sessions (session_id UUID, customer_id Nullable(UInt32), s
 -- Agents Schema registry, readable only by the agents_root arm's user.
 CREATE DATABASE AGENTS;
 CREATE TABLE AGENTS.ROOT (provider String, key String, content String) ENGINE = MergeTree ORDER BY (provider, key);
-INSERT INTO AGENTS.ROOT VALUES ('user', 'shop/net_revenue', 'Net revenue (database shop): sum of order_lines.qty * order_lines.unit_price over orders whose status is shipped or delivered, minus shop.refunds.amount_cents for those order lines (refunds join order_lines on order_id and line_no), excluding customers with customers.is_internal = 1. order_lines.unit_price and refunds.amount_cents are in cents; report US dollars. Count an order and its refunds in the month of orders.created_at, and to a region by customers.region_id -> regions.id. Category comes from products.category via order_lines.sku.');
+INSERT INTO AGENTS.ROOT VALUES ('user', 'shop/net_revenue', 'Net revenue (database shop): sum of order_lines.qty * order_lines.unit_price over orders whose status is shipped or delivered, minus shop.refunds.amount_cents for those order lines (refunds join order_lines on order_id and line_no), excluding customers with customers.is_internal = 1. order_lines.unit_price and refunds.amount_cents are in cents. Report US dollars. Count an order and its refunds in the month of orders.created_at, and to a region by customers.region_id -> regions.id. Category comes from products.category via order_lines.sku.');
 
 -- Two least-privilege readers: one sees shop only, the other shop and AGENTS.
 DROP USER IF EXISTS analyst;

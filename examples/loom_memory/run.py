@@ -17,20 +17,21 @@ Phases, in order:
           and the old column reads 0, so a query that trusts the old fact still runs
   stale   a third session after the change: does remembered knowledge go wrong?
 
-Each repetition writes to its own Loom namespace, so repetitions do not share memory.
+Each run reloads seed.sql, and each repetition writes to its own Loom namespace
+(<prefix>-r<n>, the prefix unique per run), so neither runs nor repetitions share memory.
 Every session runs with a throwaway CLAUDE_CONFIG_DIR: no user settings, plugins,
 hooks, CLAUDE.md or auto memory reach it.
 
-Needs `claude` and `uv` on PATH, ANTHROPIC_API_KEY, a Loom server (EXP_LOOM_URL) whose
-`loom mint-token` command LOOM_CLI runs, and a ClickHouse (EXP_CH_URL) whose `default`
-user (password EXP_CH_PASSWORD) may create users: seed.sql creates the two read-only
-users the arms connect as. Loading seed.sql again resets the database.
+Needs `claude` and `uv` on PATH, ANTHROPIC_API_KEY, a ClickHouse (EXP_CH_URL) whose
+`default` user (password EXP_CH_PASSWORD) may create users, since seed.sql creates the
+two read-only users the arms connect as, and a Loom server (EXP_LOOM_URL) whose
+`loom mint-token` command LOOM_CLI runs. Loom needs a real embedding model: with a fake
+one, its search withholds the memory as too weak a match and the loom arm fails.
 
   docker run -d --name loom-memory-ch -p 8123:8123 -e CLICKHOUSE_PASSWORD=clickhouse \
     -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 clickhouse/clickhouse-server:26.3
-  docker exec -i loom-memory-ch clickhouse-client --password clickhouse --multiquery < seed.sql
-  python run.py --reps 5             # every phase; the ledger is results/sessions.jsonl
-  python run.py --summary results/sessions.jsonl
+  python run.py --reps 5             # the ledger is results/<run id>/sessions.jsonl
+  python run.py --summary results/<run id>/sessions.jsonl
 """
 
 import argparse
@@ -120,6 +121,13 @@ def ch(query):
         return [json.loads(line) for line in r.read().decode().splitlines() if line]
 
 
+def load_seed():
+    for stmt in (HERE / "seed.sql").read_text().split(";"):
+        sql = "\n".join(line for line in stmt.splitlines() if not line.startswith("--")).strip()
+        if sql:
+            ch(sql)
+
+
 def ground_truth(dim, month):
     if ch("EXISTS TABLE shop.customer_flags")[0]["result"]:
         internal = (
@@ -150,14 +158,13 @@ def ground_truth(dim, month):
         )
         SELECT gross.g AS g, round((gross.c - coalesce(refunded.c, 0)) / 100, 2) AS usd
         FROM gross LEFT JOIN refunded ON refunded.g = gross.g ORDER BY g
-        SETTINGS join_use_nulls = 1
     """)
     return {r["g"]: float(r["usd"]) for r in rows}
 
 
 def mint(subject, namespace):
     cmd = LOOM_CLI + ["mint-token", "--subject", subject, "--org", "exp"]
-    cmd += ["--namespaces", namespace, "--roles", "writer"]
+    cmd += ["--namespaces", namespace, "--roles", "writer", "--ttl-days", "1"]
     out = subprocess.run(cmd, check=True, capture_output=True, text=True)
     return out.stdout.strip().splitlines()[-1]
 
@@ -170,12 +177,11 @@ def mcp_config(arm, loom_token):
             "args": ["run", "--directory", MCP_CH_DIR, "mcp-clickhouse"],
             "env": {
                 "CLICKHOUSE_HOST": url.hostname,
-                "CLICKHOUSE_PORT": str(url.port),
+                "CLICKHOUSE_PORT": str(url.port or (8443 if url.scheme == "https" else 8123)),
                 # seed.sql grants AGENTS.* to analyst_root only.
                 "CLICKHOUSE_USER": "analyst_root" if arm == "agents_root" else "analyst",
                 "CLICKHOUSE_PASSWORD": "analyst",
-                "CLICKHOUSE_SECURE": "false",
-                "CLICKHOUSE_VERIFY": "false",
+                "CLICKHOUSE_SECURE": str(url.scheme == "https").lower(),
             },
         }
     }
@@ -204,12 +210,16 @@ def run_session(phase, arm, rep, out_dir, loom_token=None):
         # A throwaway config dir: no user settings, plugins, hooks, CLAUDE.md or memory.
         env = {**os.environ, "CLAUDE_CONFIG_DIR": home}
         start = time.time()
-        proc = subprocess.run(
-            cmd, check=False, cwd=home, env=env, capture_output=True, text=True, timeout=1200
-        )
+        try:
+            proc = subprocess.run(
+                cmd, check=False, cwd=home, env=env, capture_output=True, text=True, timeout=1200
+            )
+            stdout, stderr = proc.stdout, proc.stderr
+        except subprocess.TimeoutExpired:
+            stdout, stderr = "", "timed out after 1200 s"
     tag = f"{phase}-{arm}-r{rep}"
-    (out_dir / f"{tag}.jsonl").write_text(proc.stdout)
-    events = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{")]
+    (out_dir / f"{tag}.jsonl").write_text(stdout)
+    events = [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]
     calls = [
         block
         for e in events
@@ -248,7 +258,7 @@ def run_session(phase, arm, rep, out_dir, loom_token=None):
             for c in calls
             if c["name"].startswith("mcp__loom__")
         ],
-        "error": None if result else proc.stderr[-500:],
+        "error": None if result else stderr[-500:],
     }
 
 
@@ -284,12 +294,20 @@ def summary(ledger):
     print("|" + "---|" * (len(cols) + 2))
     order = ["learn", "recall", "stale"]
     for (phase, arm), rows in sorted(groups.items(), key=lambda kv: (order.index(kv[0][0]), kv[0])):
+        # A failed session counts as wrong; the means cover the sessions that finished.
+        done = [r for r in rows if not r["error"]]
+        correct = f"{sum(r['correct'] for r in rows)}/{len(rows)}"
+        if len(done) < len(rows):
+            correct += f" ({len(rows) - len(done)} failed)"
+        if not done:
+            print(f"| {phase} | {arm} | {correct} |" + " - |" * (len(cols) - 1))
+            continue
 
-        def mean(key, rows=rows):
-            return statistics.mean(len(r[key]) if key == "loom_calls" else r[key] for r in rows)
+        def mean(key, done=done):
+            return statistics.mean(len(r[key]) if key == "loom_calls" else r[key] for r in done)
 
         print(
-            f"| {phase} | {arm} | {sum(r['correct'] for r in rows)}/{len(rows)} "
+            f"| {phase} | {arm} | {correct} "
             f"| {mean('cost_usd'):.3f} | {mean('duration_s'):.0f} | {mean('input_tokens'):,.0f} "
             f"| {mean('clickhouse_calls'):.1f} | {mean('discovery_calls'):.1f} "
             f"| {mean('loom_calls'):.1f} |"
@@ -300,16 +318,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--phases", default="learn,recall,change,stale")
-    ap.add_argument("--out", default=str(HERE / "results"))
+    run_id = time.strftime("%Y%m%d-%H%M%S")
+    ap.add_argument("--out", default=str(HERE / "results" / run_id))
     ap.add_argument("--parallel", type=int, default=4)
-    ap.add_argument("--namespace-prefix", default="exp", help="Loom namespace: <prefix>-r<n>")
+    ap.add_argument("--namespace-prefix", default=f"exp-{run_id}", help="<prefix>-r<n>")
     ap.add_argument("--summary", metavar="LEDGER", help="print the table for a ledger and exit")
     args = ap.parse_args()
     if args.summary:
         summary(args.summary)
         return
     out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True)
+    load_seed()
     ledger = out_dir / "sessions.jsonl"
     reps = range(1, args.reps + 1)
     plan = {
