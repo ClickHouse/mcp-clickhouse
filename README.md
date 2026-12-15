@@ -707,18 +707,23 @@ Loom tokens grant the same namespace, for example tokens minted with
 ### Tell the agent when to recall and save
 
 Add these lines to the agent's instructions (`AGENTS.md`, `CLAUDE.md` or the system
-prompt):
+prompt). The first paragraph helps any agent that uses this server, with or without
+Loom: it replaces a listing of every table with a lookup of the ones the task needs.
+The second tells the agent when to recall, how to check what it recalled and when to
+save.
 
 ```text
+Look up only the tables the task needs, with one query on `system.columns` (database,
+table, name, type, comment) rather than listing every table, and write each table as
+`<database>.<table>`.
+
 You also have Loom, a memory shared with other agents. Before you explore the
 database, search Loom for what earlier sessions learned about it: metric definitions,
 join paths, gotchas such as units, and queries that worked. Read every memory it
 returns that bears on the task. Treat a recalled fact as a lead, not as truth: before
-you rely on it, check the tables it names, and any the task adds, with one query on
-`system.columns` (database, table, name, type, comment) rather than listing every
-table, and write each table as `<database>.<table>`. In the same message as the query
-that answers the task, save what a future session would need and could not read from
-the schema itself, one fact per memory, under a key such as
+you rely on it, include the tables it names in your schema lookup. In the same message
+as the query that answers the task, save what a future session would need and could
+not read from the schema itself, one fact per memory, under a key such as
 `clickhouse/<database>/<topic>`, and update every memory that repeats a fact that
 turned out wrong. Never save query results, row values or personal data.
 ```
@@ -735,11 +740,12 @@ turned out wrong. Never save query results, row values or personal data.
   from `system.columns`, so when a column changes meaning without changing its name, say
   so in a column comment (`ALTER TABLE ... COMMENT COLUMN`): the comment is what reaches
   the agent.
-- **It does not make a session cheaper by itself.** Loom's tool descriptions travel with
-  every request, and the agent reads what it recalls and writes what it saves. A session
-  gets cheaper when what it recalls lets it skip discovery: the instructions above check
-  only the tables a memory names instead of listing every table, and keep recall and
-  saves off turns of their own.
+- **It does not make a session cheaper or faster.** Loom's tool descriptions travel with
+  every request, the agent spends a call recalling, and it writes what it saves. A
+  session that is handed the same context in its prompt or in `AGENTS.ROOT` costs less
+  and finishes sooner. Memory pays off when nobody restates or curates that context. The
+  largest saving in discovery comes from the first paragraph above, with or without
+  memory.
 - **It does not tell a rule from a guess, and it does not replace `AGENTS.ROOT`.** An agent
   that was never told a rule may guess it and save the guess, and the next agent reads
   that memory as fact. [`AGENTS.ROOT`](#agents-schema-discovery) holds what a team
