@@ -38,7 +38,7 @@ _SQL_COMMENTS_AND_QUOTED_TEXT = re.compile(
       '(?:\\.|''|[^'\\])*'              # string literal
     | "(?:\\.|""|[^"\\])*"              # double-quoted identifier
     | `(?:\\.|``|[^`\\])*`              # backtick-quoted identifier
-    | \$(?P<tag>\w*)\$.*?\$(?P=tag)\$    # dollar-quoted string or heredoc
+    | (?<![\w$])\$(?P<tag>\w*)\$.*?\$(?P=tag)\$  # dollar-quoted string or heredoc
     | --[^\n]*                         # line comment
     | \#[^\n]*                         # line comment
     | /\*.*?\*/                        # block comment

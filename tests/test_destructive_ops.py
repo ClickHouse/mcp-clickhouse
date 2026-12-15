@@ -100,6 +100,11 @@ DESTRUCTIVE_QUERIES = [
     "SELECT {update:UInt32}; DROP TABLE d.t",
     "SELECT {value:UInt32; DROP TABLE d.t}",
     "SELECT {value:UInt32} /* {drop: */; DROP TABLE d.t",
+    # A dollar sign inside an unquoted identifier is not a dollar-quote opener.
+    "ALTER TABLE d.t$$ DELETE WHERE c$$ = 1",
+    "ALTER TABLE d.t$a$ DELETE WHERE c$a$ = 1",
+    "ALTER TABLE d.t$$ DROP COLUMN c$$",
+    "ALTER TABLE d.t$$ UPDATE c$$ = 1 WHERE 1",
 ]
 
 # None of these delete anything, so write mode must still run them.
@@ -131,6 +136,8 @@ ALLOWED_QUERIES = [
     "SELECT `drop table` FROM d.t",
     "SELECT $$drop table$$",
     "SELECT $tag$drop table$tag$",
+    "SELECT $tag$DELETE FROM x$tag$",
+    "SELECT 1+$$DROP$$",
     # Keywords inside comments are not statements either.
     "SELECT 1 -- drop table d.t",
     "SELECT 1 # drop table d.t",

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- The destructive-operation guard no longer treats a dollar sign inside an unquoted identifier, such as `d.t$$` or `c$a$`, as the start of a dollar-quoted string. Previously `ALTER TABLE d.t$$ DELETE WHERE c$$ = 1` had its `DELETE` blanked out and passed the guard when `CLICKHOUSE_ALLOW_WRITE_ACCESS=true` and `CLICKHOUSE_ALLOW_DROP=false`. Real dollar-quoted strings such as `SELECT $$DROP TABLE x$$` are still ignored by the guard.
+
 ## 0.10.0 - 2026-12-11
 
 ### Changed
