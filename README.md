@@ -674,6 +674,11 @@ server: connect it next to this one and the agent can save what it learned about
 database, then recall it in a later session or from another agent. The two servers
 do not talk to each other, and this server needs no configuration change.
 
+Memory is for what agents find out while they work and nobody has written down. A rule
+that is already known, such as a metric definition the team agrees on, belongs in
+[`AGENTS.ROOT`](#agents-schema-discovery): agents read it there for less than recalling
+it from Loom costs, and answer just as well.
+
 ### Connect both servers
 
 In Claude Code, for example, a project's `.mcp.json` lists both:
@@ -749,12 +754,10 @@ turned out wrong. Never save query results, row values or personal data.
   and it is the one that gets the answer right. Memory pays off when nobody restates or
   curates that context. The largest saving in discovery comes from the first paragraph
   above, with or without memory.
-- **It does not tell a rule from a guess, and it does not replace `AGENTS.ROOT`.** An agent
-  that was never told a rule may guess it and save the guess, and the next agent reads
-  that memory as fact. [`AGENTS.ROOT`](#agents-schema-discovery) holds what a team
-  publishes and reviews, such as dbt or LookML metadata, and agents read it without
-  writing it. Put a rule the schema does not show there, and let Loom keep what agents
-  learn while they work.
+- **It does not tell a rule from a guess.** An agent that was never told a rule may guess
+  it and save the guess, and the next agent reads that memory as fact. `AGENTS.ROOT`
+  holds what a team publishes and reviews, such as dbt or LookML metadata, and agents
+  read it without writing it, so a rule the schema does not show belongs there.
 
 ## Custom Middleware
 
