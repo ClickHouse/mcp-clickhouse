@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- `run_query` now returns a `Map` whose keys are dates, datetimes, UUIDs, IP addresses, decimals, or tuples. The keys are written as text, the same way those values are written elsewhere in a result. Previously the whole query failed with `keys must be str, int, float, bool or None`.
+
 ## 0.10.0 - 2026-12-11
 
 ### Changed

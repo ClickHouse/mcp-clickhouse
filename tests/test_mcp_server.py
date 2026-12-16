@@ -428,3 +428,26 @@ async def test_run_query_does_not_block_other_mcp_requests(mcp_server, params):
     assert execute.call_args.args[3] == params
     assert len(tools) >= 1
     assert list_tools_elapsed < 0.5
+
+
+@pytest.mark.asyncio
+async def test_run_query_returns_maps_with_non_string_keys(mcp_server):
+    """Map keys that are not valid JSON object keys are returned as text."""
+    query = (
+        "SELECT map(toDate('2024-01-01'), 1) AS by_date, "
+        "map(toUUID('00000000-0000-0000-0000-000000000001'), 'x') AS by_uuid, "
+        "map(toIPv4('1.2.3.4'), 2) AS by_ip"
+    )
+    async with Client(mcp_server) as client:
+        result = await client.call_tool("run_query", {"query": query})
+
+    assert json.loads(result.content[0].text) == {
+        "columns": ["by_date", "by_uuid", "by_ip"],
+        "rows": [
+            [
+                {"2024-01-01": 1},
+                {"00000000-0000-0000-0000-000000000001": "x"},
+                {"1.2.3.4": 2},
+            ]
+        ],
+    }
