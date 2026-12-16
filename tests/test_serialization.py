@@ -6,10 +6,12 @@ import threading
 import time
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
+from ipaddress import IPv4Address
 from types import SimpleNamespace
 from unittest.mock import call, patch
+from uuid import UUID
 
 import pytest
 from fastmcp import Client
@@ -168,9 +170,36 @@ def test_existing_json_dumps_compatibility(serialize):
     assert serialize(payload) == json.dumps(payload, default=str)
 
 
-def test_unsupported_dict_keys_still_fail(serialize):
-    with pytest.raises(TypeError):
-        serialize({("unsupported",): "value"})
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        (date(2024, 1, 1), "2024-01-01"),
+        (datetime(2024, 1, 1, 12, 30), "2024-01-01 12:30:00"),
+        (UUID("00000000-0000-0000-0000-000000000001"), "00000000-0000-0000-0000-000000000001"),
+        (IPv4Address("1.2.3.4"), "1.2.3.4"),
+        (Decimal("1.5"), "1.5"),
+        ((1, 2), "(1, 2)"),
+    ],
+    ids=["date", "datetime", "uuid", "ipv4", "decimal", "tuple"],
+)
+def test_map_keys_json_cannot_encode_are_written_as_text(serialize, key, expected):
+    result = serialize({"columns": ["m"], "rows": [[{key: 1 << 63}]]})
+
+    assert json.loads(result) == {"columns": ["m"], "rows": [[{expected: str(1 << 63)}]]}
+
+
+def test_supported_map_keys_are_unchanged(serialize):
+    payload = {1: "a", "b": 2, None: 3, 1.5: 4}
+
+    assert serialize(payload) == json.dumps(payload)
+
+
+def test_circular_reference_with_unsupported_key_still_fails(serialize):
+    payload = {date(2024, 1, 1): 1}
+    payload["self"] = payload
+
+    with pytest.raises(ValueError, match="Circular reference detected"):
+        serialize(payload)
 
 
 @pytest.mark.parametrize(
