@@ -241,6 +241,49 @@ class TestPagination(unittest.TestCase):
         for table in result2["tables"]:
             self.assertEqual(len(table["columns"]), 0)
 
+    def test_create_table_query_trimming(self):
+        """Test that include_create_table_query=False drops the DDL on every page."""
+        result1 = json.loads(
+            list_tables(self.test_db, page_size=3, include_create_table_query=False)
+        )
+        self.assertEqual(len(result1["tables"]), 3)
+        self.assertIsNotNone(result1["next_page_token"])
+
+        result2 = json.loads(list_tables(
+            self.test_db,
+            page_token=result1["next_page_token"],
+            page_size=3,
+            include_create_table_query=False,
+        ))
+        self.assertEqual(len(result2["tables"]), 3)
+
+        page1_names = {table["name"] for table in result1["tables"]}
+        page2_names = {table["name"] for table in result2["tables"]}
+        self.assertTrue(page1_names.isdisjoint(page2_names))
+
+        for table in result1["tables"] + result2["tables"]:
+            self.assertIn("create_table_query", table)
+            self.assertIsNone(table["create_table_query"])
+            self.assertEqual(table["engine"], "MergeTree")
+            self.assertEqual(table["sorting_key"], "id")
+            self.assertEqual([col["name"] for col in table["columns"]], ["id", "name"])
+
+    def test_create_table_query_setting_mismatch_resets_pagination(self):
+        """Test that changing include_create_table_query invalidates page token."""
+        result1 = json.loads(list_tables(self.test_db, page_size=3))
+
+        result2 = json.loads(list_tables(
+            self.test_db,
+            page_token=result1["next_page_token"],
+            page_size=3,
+            include_create_table_query=False,
+        ))
+
+        table_names_1 = [t["name"] for t in result1["tables"]]
+        table_names_2 = [t["name"] for t in result2["tables"]]
+        self.assertEqual(table_names_1, table_names_2)
+        self.assertTrue(all(t["create_table_query"] is None for t in result2["tables"]))
+
     def test_metadata_setting_mismatch_resets_pagination(self):
         """Test that changing include_detailed_columns invalidates page token."""
         result1 = json.loads(

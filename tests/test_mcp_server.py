@@ -5,6 +5,7 @@ from fastmcp.exceptions import ToolError
 import asyncio
 import time
 from unittest.mock import patch
+from uuid import uuid4
 from mcp_clickhouse.mcp_server import mcp, create_clickhouse_client
 from dotenv import load_dotenv
 import json
@@ -167,6 +168,66 @@ async def test_list_tables_with_like_filter(mcp_server, setup_test_database):
         tables = response["tables"]
         assert len(tables) == 1
         assert tables[0]["name"] == test_table
+
+
+@pytest.mark.asyncio
+async def test_list_tables_without_create_table_query(mcp_server, setup_test_database):
+    """Test that list_tables can omit create_table_query and keep column metadata."""
+    test_db, test_table, _ = setup_test_database
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "list_tables",
+            {"database": test_db, "like": test_table, "include_create_table_query": False},
+        )
+
+        response = json.loads(result.content[0].text)
+
+        tables = response["tables"]
+        assert len(tables) == 1
+        assert tables[0]["name"] == test_table
+        assert tables[0]["create_table_query"] is None
+        assert tables[0]["engine_full"]
+        assert len(tables[0]["columns"]) > 0
+
+
+@pytest.mark.asyncio
+async def test_list_tables_pagination_without_create_table_query(mcp_server):
+    suffix = uuid4().hex
+    database = f"test_pagination_{suffix}"
+    table_names = {f"table_{i}_{suffix}" for i in range(3)}
+    with create_clickhouse_client() as clickhouse:
+        clickhouse.command(f"CREATE DATABASE {database}")
+        try:
+            for name in table_names:
+                clickhouse.command(f"CREATE TABLE {database}.{name} (id UInt32) ENGINE = Memory")
+
+            seen = set()
+            token = None
+            async with Client(mcp_server) as client:
+                for _ in range(3):
+                    result = await client.call_tool(
+                        "list_tables",
+                        {
+                            "database": database,
+                            "page_size": 1,
+                            "page_token": token,
+                            "include_create_table_query": False,
+                        },
+                    )
+                    page = json.loads(result.content[0].text)
+                    assert len(page["tables"]) == 1
+                    table = page["tables"][0]
+                    assert table["create_table_query"] is None
+                    assert table["name"] not in seen
+                    seen.add(table["name"])
+                    token = page["next_page_token"]
+                    if len(seen) < len(table_names):
+                        assert token
+            assert token is None
+            assert seen == table_names
+        finally:
+            clickhouse.command(f"DROP DATABASE IF EXISTS {database}")
 
 
 @pytest.mark.asyncio
