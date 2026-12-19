@@ -666,6 +666,100 @@ Note: Make sure to use the full path to the Python executable or the `mcp-clickh
 - `which python3` for the Python executable
 - `which mcp-clickhouse` for the installed script
 
+## Persistent memory with Loom
+
+This server keeps nothing between sessions. An agent that works out how a metric is
+computed, which table holds a flag, or that a column stores cents has to work it out
+again in its next session. [Loom](https://github.com/ClickHouse/loom) is an MCP memory
+server: connect it next to this one and the agent can save what it learned about a
+database, then recall it in a later session or from another agent. The two servers
+do not talk to each other, and this server needs no configuration change.
+
+Memory is for what agents find out while they work and nobody has written down. A rule
+that is already known, such as a metric definition the team agrees on, belongs in
+[`AGENTS.ROOT`](#agents-schema-discovery): agents read it there for less than recalling
+it from Loom costs, and answer just as well.
+
+### Connect both servers
+
+In Claude Code, for example, a project's `.mcp.json` lists both:
+
+```json
+{
+  "mcpServers": {
+    "mcp-clickhouse": {
+      "command": "uv",
+      "args": ["run", "--with", "mcp-clickhouse", "--python", "3.12", "mcp-clickhouse"],
+      "env": {
+        "CLICKHOUSE_HOST": "<clickhouse-host>",
+        "CLICKHOUSE_USER": "<clickhouse-user>",
+        "CLICKHOUSE_PASSWORD": "<clickhouse-password>"
+      }
+    },
+    "loom": {
+      "type": "http",
+      "url": "https://<loom-host>/mcp",
+      "headers": { "Authorization": "Bearer ${LOOM_API_KEY}" }
+    }
+  }
+}
+```
+
+Loom's [MCP client guide](https://github.com/ClickHouse/loom/blob/main/docs/features/integrations/mcp-clients.md)
+covers other clients, including stdio-only ones. Agents share what they save when their
+Loom tokens grant the same namespace, for example tokens minted with
+`loom mint-token --subject <agent> --org <org> --namespaces <namespace> --roles writer`.
+
+### Tell the agent when to recall and save
+
+Add these lines to the agent's instructions (`AGENTS.md`, `CLAUDE.md` or the system
+prompt). The first paragraph helps any agent that uses this server, with or without
+Loom: it replaces a listing of every table with a lookup of the ones the task needs.
+The second tells the agent when to recall, how to check what it recalled and when to
+save.
+
+```text
+Look up only the tables the task needs, with one query on `system.columns` (database,
+table, name, type, comment) rather than listing every table, and write each table as
+`<database>.<table>`.
+
+You also have Loom, a memory shared with other agents that holds what earlier sessions
+learned about the database: metric definitions, join paths, gotchas such as units, and
+queries that worked. Loom's server instructions carry the memories it recalled at
+session start; if they do not cover the task, search Loom before you explore the
+database, and read every memory it returns that bears on the task. Treat a recalled
+fact as a lead, not as truth: before
+you rely on it, include the tables it names in your schema lookup. In the same message
+as the query that answers the task, save what a future session would need and could
+not read from the schema itself, one fact per memory, under a key such as
+`clickhouse/<database>/<topic>`, and update every memory that repeats a fact that
+turned out wrong. Never save query results, row values or personal data.
+```
+
+### What memory does not do
+
+- **It does not check ClickHouse grants.** Anyone who can read the Loom namespace can
+  read what was saved there, including a description of a table they cannot query.
+  ClickHouse still refuses the query itself. Pick a namespace whose readers may see the
+  schema it describes, and keep query results, row values and personal data out of it.
+- **It does not follow schema changes.** A memory says what was true when it was saved.
+  The instructions above tell the agent to check a recalled fact against the live schema
+  and to correct every memory that repeats it. That check reads the columns' comments
+  from `system.columns`, so when a column changes meaning without changing its name, say
+  so in a column comment (`ALTER TABLE ... COMMENT COLUMN`): the comment is what reaches
+  the agent.
+- **It does not make a session cheaper.** Loom's tool descriptions travel with every
+  request, and the agent writes what it saves. A session that is handed the same context
+  in its prompt or in `AGENTS.ROOT` costs less and finishes sooner. Against a session
+  with no context, a Loom session costs about a tenth more and finishes about as fast,
+  and it is the one that gets the answer right. Memory pays off when nobody restates or
+  curates that context. The largest saving in discovery comes from the first paragraph
+  above, with or without memory.
+- **It does not tell a rule from a guess.** An agent that was never told a rule may guess
+  it and save the guess, and the next agent reads that memory as fact. `AGENTS.ROOT`
+  holds what a team publishes and reviews, such as dbt or LookML metadata, and agents
+  read it without writing it, so a rule the schema does not show belongs there.
+
 ## Custom Middleware
 
 You can add custom middleware to the MCP server without modifying the source code. FastMCP provides a middleware system that allows you to intercept and process MCP protocol messages (tool calls, resource reads, prompts, etc.).
