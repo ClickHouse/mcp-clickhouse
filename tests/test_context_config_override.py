@@ -123,7 +123,7 @@ class FakeQueryClient:
         self.server_settings = {}
         self.server_version = "24.10"
 
-    def query(self, _query, settings, parameters=None):
+    def query(self, _query, settings, parameters=None, query_formats=None):
         assert parameters == self.expected_params
         assert settings["readonly"] == "1"
         assert settings["query_id"]
