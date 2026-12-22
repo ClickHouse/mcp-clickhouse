@@ -317,6 +317,31 @@ async def test_run_select_query_with_join(mcp_server, setup_test_database):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("max_result_bytes", ["0", "4096"])
+async def test_run_query_returns_fixed_string_as_text(mcp_server, monkeypatch, max_result_bytes):
+    """FixedString values are text, or hex when not valid UTF-8, with or without a byte limit."""
+    monkeypatch.setenv("CLICKHOUSE_MCP_MAX_RESULT_BYTES", max_result_bytes)
+    query = """
+        SELECT
+            toFixedString('US', 2) AS code,
+            toFixedString('US', 4) AS padded,
+            toLowCardinality(toFixedString('US', 2)) AS low_cardinality,
+            toNullable(toFixedString('US', 2)) AS nullable,
+            CAST(NULL, 'Nullable(FixedString(2))') AS missing,
+            [toFixedString('US', 2)] AS codes,
+            map(toFixedString('US', 2), toFixedString('CA', 2)) AS pairs,
+            MD5('a') AS digest
+    """
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool("run_query", {"query": query})
+
+    assert json.loads(result.content[0].text)["rows"] == [
+        ["US", "US", "US", "US", None, ["US"], {"US": "CA"}, "0cc175b9c0f1b6a831c399e269772661"]
+    ]
+
+
+@pytest.mark.asyncio
 async def test_run_select_query_error(mcp_server, setup_test_database):
     """Test running a SELECT query that results in an error."""
     test_db, _, _ = setup_test_database

@@ -22,6 +22,10 @@ logger = logging.getLogger("mcp-clickhouse")
 
 _QUERY_CANCELLATION_WAIT_SECONDS = 1.0
 
+# The driver returns FixedString as bytes by default, which JSON encoding would turn into
+# "b'US'". Read it like String: text, or hex when the value is not valid UTF-8.
+_RESULT_QUERY_FORMATS = {"FixedString": "string"}
+
 
 @dataclass
 class _ActiveQueryState:
@@ -240,13 +244,21 @@ class _Queries:
                     )
                     return result
                 context = client.create_query_context(
-                    query=query, parameters=params, settings=query_settings
+                    query=query,
+                    parameters=params,
+                    settings=query_settings,
+                    query_formats=_RESULT_QUERY_FORMATS,
                 )
                 if not context.is_command:
                     return self._execute_limited_query(
                         client, context, query_id, max_result_bytes
                     )
-            res = client.query(query, parameters=params, settings=query_settings)
+            res = client.query(
+                query,
+                parameters=params,
+                settings=query_settings,
+                query_formats=_RESULT_QUERY_FORMATS,
+            )
             logger.info(f"Query {query_id} returned {len(res.result_rows)} rows")
             return _serialize_tool_result({"columns": res.column_names, "rows": res.result_rows})
         except ToolError:

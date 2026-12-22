@@ -199,7 +199,7 @@ async def test_registered_run_query_returns_exact_integer_boundary_text():
     class FakeClient:
         server_settings = {}
 
-        def query(self, _query, settings, parameters=None):
+        def query(self, _query, settings, parameters=None, query_formats=None):
             assert settings["query_id"]
             return SimpleNamespace(
                 column_names=["safe_min", "unsafe_min", "safe_max", "unsafe_max"],
@@ -237,7 +237,7 @@ async def test_registered_run_query_returns_non_ascii_text_unescaped():
     class FakeClient:
         server_settings = {}
 
-        def query(self, _query, settings, parameters=None):
+        def query(self, _query, settings, parameters=None, query_formats=None):
             return SimpleNamespace(column_names=["product_name"], result_rows=[(name,)])
 
     entry = SimpleNamespace(client=FakeClient())
