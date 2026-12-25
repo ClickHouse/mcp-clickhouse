@@ -25,7 +25,8 @@ The server implements MCP `2026-07-28` and supports legacy initialize handshakes
 ClickHouse tool responses are JSON-encoded strings. Integers outside
 `[-9007199254740991, 9007199254740991]` are returned as decimal strings to preserve exact
 values in JavaScript clients. This applies to query rows and integer table metadata. Safe-range
-integers and booleans keep their JSON types.
+integers and booleans keep their JSON types. JSON has no NaN or infinity, so `run_query` returns
+them as the strings `"NaN"`, `"Infinity"`, and `"-Infinity"`.
 
 MCP clients see `list_databases` and `list_tables` marked read-only. `run_query` also
 advertises read-only access unless `CLICKHOUSE_ALLOW_WRITE_ACCESS=true` at startup.

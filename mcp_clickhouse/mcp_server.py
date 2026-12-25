@@ -188,6 +188,7 @@ if _clickhouse_enabled:
                 "MODIFY/ALTER COLUMN with TTL, DETACH PERMANENTLY). That gate is a best-effort "
                 "accident guard, not a security boundary. Integers outside "
                 "[-9007199254740991, 9007199254740991] are returned as decimal strings. "
+                "NaN and infinities are returned as the strings NaN, Infinity, and -Infinity. "
                 "Do not end a query with a FORMAT clause, because this tool appends FORMAT "
                 "Native. With readonly=1, the default, a SETTINGS clause fails with code 164 "
                 "or is ignored. "

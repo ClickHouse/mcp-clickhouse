@@ -489,3 +489,25 @@ async def test_run_query_does_not_block_other_mcp_requests(mcp_server, params):
     assert execute.call_args.args[3] == params
     assert len(tools) >= 1
     assert list_tools_elapsed < 0.5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_result_bytes", ["0", "1000"], ids=["unlimited", "byte-limit"])
+async def test_run_query_returns_valid_json_for_non_finite_floats(
+    mcp_server, monkeypatch, max_result_bytes
+):
+    """NaN and infinities are strings, so strict JSON parsers can read the result."""
+    monkeypatch.setenv("CLICKHOUSE_MCP_MAX_RESULT_BYTES", max_result_bytes)
+    query = (
+        "SELECT avgIf(number, 0) AS a, 1 / 0 AS b, -1 / 0 AS c, [0 / 0] AS d, "
+        "CAST(NULL AS Nullable(Float64)) AS e, 1.5 AS f FROM numbers(1)"
+    )
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool("run_query", {"query": query})
+
+    text = result.content[0].text
+    assert json.loads(text) == {
+        "columns": ["a", "b", "c", "d", "e", "f"],
+        "rows": [["NaN", "Infinity", "-Infinity", ["NaN"], None, 1.5]],
+    }
