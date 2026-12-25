@@ -1,6 +1,7 @@
 """JSON encoding for MCP tool results."""
 
 import json
+import math
 from typing import Any, Iterable, Optional, Sequence, Tuple
 
 import simplejson
@@ -9,13 +10,20 @@ import simplejson
 _JS_MAX_SAFE_INTEGER = 9007199254740991
 
 
-def _stringify_unsafe_integers(
+def _stringify_unsafe_numbers(
     obj: Any, active_container_ids: Optional[set[int]] = None
 ) -> Any:
+    """Return obj with numbers that JSON or JavaScript cannot represent as strings.
+
+    These are integers outside JavaScript's safe range, NaN, and infinities.
+    Containers without such values are returned as is, not copied.
+    """
     if isinstance(obj, bool):
         return obj
     if isinstance(obj, int):
         return str(int(obj)) if abs(obj) > _JS_MAX_SAFE_INTEGER else obj
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return "NaN" if math.isnan(obj) else "Infinity" if obj > 0 else "-Infinity"
     if not isinstance(obj, (dict, list, tuple)):
         return obj
 
@@ -30,13 +38,13 @@ def _stringify_unsafe_integers(
         if isinstance(obj, dict):
             items = iter(obj.items())
             for key, value in items:
-                converted = _stringify_unsafe_integers(value, active_container_ids)
+                converted = _stringify_unsafe_numbers(value, active_container_ids)
                 if converted is value:
                     continue
                 result = dict(obj)
                 result[key] = converted
                 for remaining_key, remaining_value in items:
-                    result[remaining_key] = _stringify_unsafe_integers(
+                    result[remaining_key] = _stringify_unsafe_numbers(
                         remaining_value, active_container_ids
                     )
                 return result
@@ -44,13 +52,13 @@ def _stringify_unsafe_integers(
 
         items = enumerate(obj)
         for index, value in items:
-            converted = _stringify_unsafe_integers(value, active_container_ids)
+            converted = _stringify_unsafe_numbers(value, active_container_ids)
             if converted is value:
                 continue
             result = list(obj)
             result[index] = converted
             for remaining_index, remaining_value in items:
-                result[remaining_index] = _stringify_unsafe_integers(
+                result[remaining_index] = _stringify_unsafe_numbers(
                     remaining_value, active_container_ids
                 )
             return result
@@ -59,21 +67,30 @@ def _stringify_unsafe_integers(
         active_container_ids.remove(container_id)
 
 
-def _serialize_tool_result_with_simplejson(obj: Any) -> str:
+def _simplejson_dumps(obj: Any, allow_nan: bool) -> str:
     return simplejson.dumps(
         obj,
         default=str,
         ensure_ascii=False,
         bigint_as_string=True,
-        allow_nan=True,
+        allow_nan=allow_nan,
         use_decimal=False,
         namedtuple_as_object=False,
         encoding=None,
     )
 
 
+def _serialize_tool_result_with_simplejson(obj: Any) -> str:
+    try:
+        return _simplejson_dumps(obj, allow_nan=False)
+    except ValueError:
+        # NaN and infinities are not valid JSON. Copy the result only when it has them.
+        # allow_nan stays on here for dict keys, which the encoder writes as strings.
+        return _simplejson_dumps(_stringify_unsafe_numbers(obj), allow_nan=True)
+
+
 def _serialize_tool_result_with_stdlib(obj: Any) -> str:
-    return json.dumps(_stringify_unsafe_integers(obj), default=str, ensure_ascii=False)
+    return json.dumps(_stringify_unsafe_numbers(obj), default=str, ensure_ascii=False)
 
 
 # The pure Python simplejson encoder is slower than the stdlib fallback.

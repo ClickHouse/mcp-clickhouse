@@ -23,7 +23,7 @@ from mcp_clickhouse.mcp_server import (
 from mcp_clickhouse.serialization import (
     _serialize_tool_result_with_simplejson,
     _serialize_tool_result_with_stdlib,
-    _stringify_unsafe_integers,
+    _stringify_unsafe_numbers,
 )
 
 
@@ -92,7 +92,7 @@ def test_stdlib_fallback_reuses_safe_containers():
     nested_list = [2, nested_tuple]
     payload = {"rows": nested_list}
 
-    result = _stringify_unsafe_integers(payload)
+    result = _stringify_unsafe_numbers(payload)
 
     assert result is payload
     assert result["rows"] is nested_list
@@ -111,7 +111,7 @@ def test_stdlib_fallback_copies_only_unsafe_branches_without_mutation():
         unsafe_key: "key stays numeric",
     }
 
-    result = _stringify_unsafe_integers(payload)
+    result = _stringify_unsafe_numbers(payload)
 
     assert result is not payload
     assert result["safe"] is safe_branch
@@ -127,7 +127,7 @@ def test_stdlib_fallback_handles_repeated_non_cyclic_aliases():
     shared = [1 << 63]
     payload = [shared, shared]
 
-    result = _stringify_unsafe_integers(payload)
+    result = _stringify_unsafe_numbers(payload)
 
     assert result == [[str(1 << 63)], [str(1 << 63)]]
 
@@ -154,9 +154,7 @@ def test_existing_json_dumps_compatibility(serialize):
 
     payload = {
         "decimal": Decimal("1.25"),
-        "not_a_number": float("nan"),
-        "positive_infinity": float("inf"),
-        "negative_infinity": float("-inf"),
+        "float": 1e300,
         "bytes": b"abc",
         "tuple": (1, 2),
         "namedtuple": point,
@@ -166,6 +164,49 @@ def test_existing_json_dumps_compatibility(serialize):
     }
 
     assert serialize(payload) == json.dumps(payload, default=str)
+
+
+def _reject_json_constant(token):
+    raise AssertionError(f"{token} is not valid JSON")
+
+
+def test_non_finite_floats_are_returned_as_strings(serialize):
+    payload = {
+        "columns": ["nan", "inf", "neg_inf", "finite", "null", "nested", "map"],
+        "rows": [
+            (
+                float("nan"),
+                float("inf"),
+                float("-inf"),
+                1.5,
+                None,
+                [float("nan"), (float("-inf"), 1 << 63)],
+                {float("nan"): 1, float("inf"): float("inf"), 0.5: 2},
+            )
+        ],
+    }
+
+    result = json.loads(serialize(payload), parse_constant=_reject_json_constant)
+
+    assert result["rows"] == [
+        [
+            "NaN",
+            "Infinity",
+            "-Infinity",
+            1.5,
+            None,
+            ["NaN", ["-Infinity", str(1 << 63)]],
+            {"NaN": 1, "Infinity": "Infinity", "0.5": 2},
+        ]
+    ]
+
+
+def test_circular_reference_with_non_finite_float_still_fails(serialize):
+    payload = [float("nan")]
+    payload.append(payload)
+
+    with pytest.raises(ValueError, match="Circular reference detected"):
+        serialize(payload)
 
 
 def test_unsupported_dict_keys_still_fail(serialize):

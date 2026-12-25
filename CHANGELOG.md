@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - `list_tables` accepts `include_create_table_query`. When `false`, `create_table_query` is `null`, which keeps responses small on schemas with long `DEFAULT` or `MATERIALIZED` expressions. Previously, the full DDL was returned even with `include_detailed_columns=false`. The default stays `true`. ([#285](https://github.com/ClickHouse/mcp-clickhouse/issues/285))
 
+### Fixed
+
+- `run_query` now returns NaN and infinities as the strings `"NaN"`, `"Infinity"`, and `"-Infinity"`. Previously they were written as bare `NaN` and `Infinity` tokens, which are not valid JSON, so strict parsers such as JavaScript's `JSON.parse` rejected the whole result. Python clients that relied on `json.loads` turning those tokens into floats now get strings.
+
 ## 0.10.0 - 2026-12-11
 
 ### Changed
