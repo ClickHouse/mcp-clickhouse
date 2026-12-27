@@ -120,5 +120,10 @@ def test_oidc_mode_builds_proxy_with_forced_scopes(oidc_env, monkeypatch):
     assert isinstance(result["auth"], _FakeProxy)
     assert captured["extra_authorize_params"] == {"scope": "openid offline_access"}
     assert captured["enable_cimd"] is False
+    assert captured["allowed_client_redirect_uris"] == [
+        "http://localhost:*",
+        "http://127.0.0.1:*",
+        "https://antigravity.google/oauth-callback",
+    ]
     assert isinstance(captured["token_verifier"], GroupAwareJWTVerifier)
     assert captured["base_url"] == "https://mcp.example.com"

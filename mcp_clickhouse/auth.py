@@ -476,9 +476,13 @@ def _build_oidc_proxy(mcp_config) -> OIDCProxy:
         base_url=mcp_config.base_url,
         token_verifier=token_verifier,
         # The server cannot reach the MCP client's metadata document URL, so
-        # CIMD is off and loopback redirect URIs are pre-approved instead.
+        # CIMD is off and known client redirect URIs are pre-approved instead.
         enable_cimd=False,
-        allowed_client_redirect_uris=["http://localhost:*", "http://127.0.0.1:*"],
+        allowed_client_redirect_uris=[
+            "http://localhost:*",
+            "http://127.0.0.1:*",
+            "https://antigravity.google/oauth-callback",
+        ],
         # Forced upstream, overriding the (usually empty) scopes MCP clients send.
         extra_authorize_params={"scope": " ".join(scopes)} if scopes else None,
     )
