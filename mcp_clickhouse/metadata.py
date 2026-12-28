@@ -310,7 +310,8 @@ class _Metadata:
             try:
                 entry = self.clients._acquire_clickhouse_client(config)
                 client = entry.client
-                result = client.command("SHOW DATABASES")
+                # command() returns escaped text, "" for no rows and an int for a numeric name.
+                result = client.query("SHOW DATABASES")
                 break
             except Exception as err:
                 if attempt == 0 and clients._is_connection_error(err):
@@ -323,12 +324,7 @@ class _Metadata:
                 if entry is not None:
                     self.clients._release_client_entry(entry)
 
-        # Convert newline-separated string to list and trim whitespace
-        if isinstance(result, str):
-            databases = [db.strip() for db in result.strip().split("\n")]
-        else:
-            databases = [result]
-
+        databases = [row[0] for row in result.result_rows]
         logger.info(f"Found {len(databases)} databases")
         return _serialize_tool_result(databases)
 
