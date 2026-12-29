@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - `list_tables` accepts `include_create_table_query`. When `false`, `create_table_query` is `null`, which keeps responses small on schemas with long `DEFAULT` or `MATERIALIZED` expressions. Previously, the full DDL was returned even with `include_detailed_columns=false`. The default stays `true`. ([#285](https://github.com/ClickHouse/mcp-clickhouse/issues/285))
 
+### Fixed
+
+- `list_databases` returns database names exactly as ClickHouse stores them. Previously, a name with a quote or backslash came back escaped, so `list_tables` found no tables for it. A user who can see no databases got `[""]` instead of `[]`, and a single database with a numeric name was returned as a number.
+
 ## 0.10.0 - 2026-12-11
 
 ### Changed

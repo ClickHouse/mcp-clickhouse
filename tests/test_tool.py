@@ -50,6 +50,19 @@ class TestClickhouseTools(unittest.TestCase):
         databases = json.loads(result)
         self.assertIn(self.test_db, databases)
 
+    def test_list_databases_name_works_in_list_tables(self):
+        """A listed name that needs escaping can be passed to list_tables."""
+        database = "test_tool_db's copy"
+        self.client.command(f"CREATE DATABASE IF NOT EXISTS `{database}`")
+        try:
+            self.client.command(f"CREATE TABLE `{database}`.events (id UInt32) ENGINE = Memory")
+            listed = [name for name in json.loads(list_databases()) if name.endswith("s copy")]
+            self.assertEqual(listed, [database])
+            tables = json.loads(list_tables(listed[0]))["tables"]
+            self.assertEqual([table["name"] for table in tables], ["events"])
+        finally:
+            self.client.command(f"DROP DATABASE IF EXISTS `{database}`")
+
     def test_list_tables_without_like(self):
         """Test listing tables without a 'LIKE' filter."""
         result = json.loads(list_tables(self.test_db))

@@ -579,13 +579,13 @@ def test_entrypoint_keeps_independent_clickhouse_owners(isolated_package, entryp
                 if query == "SHOW GRANTS":
                     self.grants += 1
                     return SimpleNamespace(result_rows=[])
+                if query == "SHOW DATABASES":
+                    return SimpleNamespace(result_rows=[[f"database_{self.index}"], ["shared"]])
                 return SimpleNamespace(column_names=["client"], result_rows=[[self.index]])
 
             def command(self, query):
                 assert not self.closed
                 self.commands.append(query)
-                if query == "SHOW DATABASES":
-                    return f"database_{self.index}\\nshared"
                 return "default"
 
             def close(self):
