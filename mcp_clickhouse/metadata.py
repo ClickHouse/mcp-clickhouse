@@ -19,6 +19,7 @@ from mcp_clickhouse.serialization import _serialize_tool_result
 logger = logging.getLogger("mcp-clickhouse")
 _PAGE_TOKEN_EXPIRES_AT = "_expires_at"
 _CLAIM_PAGE_TOKEN_IN_WORKER = object()
+_SHOW_DATA_LAKE_CATALOGS = "show_data_lake_catalogs_in_system_tables"
 
 
 @dataclass
@@ -73,6 +74,18 @@ class _PreparedListTablesResult:
     pending_page_token: Optional[_PendingPageToken]
 
 
+def _system_tables_settings(client) -> dict[str, int]:
+    """Get the settings that make system.tables include data lake catalogs.
+
+    ClickHouse 25.10 and later leave them out by default, so a catalog looks empty.
+    Servers without the setting reject it, and some users are not allowed to change it.
+    """
+    setting = (client.server_settings or {}).get(_SHOW_DATA_LAKE_CATALOGS)
+    if setting is None or setting.readonly:
+        return {}
+    return {_SHOW_DATA_LAKE_CATALOGS: 1}
+
+
 def fetch_table_names_from_system(
     client,
     database: str,
@@ -97,7 +110,7 @@ def fetch_table_names_from_system(
     if not_like:
         query += f" AND name NOT LIKE {format_query_value(not_like)}"
 
-    result = client.query(query)
+    result = client.query(query, settings=_system_tables_settings(client))
     table_names = [row[0] for row in result.result_rows]
     return table_names
 
@@ -143,7 +156,8 @@ def get_paginated_table_data(
         AND name IN ({", ".join(format_query_value(name) for name in current_page_table_names)})
     """
 
-    result = client.query(query)
+    settings = _system_tables_settings(client)
+    result = client.query(query, settings=settings)
     tables = result_to_table(result.column_names, result.result_rows)
 
     if include_detailed_columns:
@@ -154,7 +168,7 @@ def get_paginated_table_data(
                 WHERE database = {format_query_value(database)}
                 AND table = {format_query_value(table.name)}
             """
-            column_data_query_result = client.query(column_data_query)
+            column_data_query_result = client.query(column_data_query, settings=settings)
             table.columns = result_to_column(
                 column_data_query_result.column_names,
                 column_data_query_result.result_rows,

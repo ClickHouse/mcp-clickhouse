@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - `list_tables` accepts `include_create_table_query`. When `false`, `create_table_query` is `null`, which keeps responses small on schemas with long `DEFAULT` or `MATERIALIZED` expressions. Previously, the full DDL was returned even with `include_detailed_columns=false`. The default stays `true`. ([#285](https://github.com/ClickHouse/mcp-clickhouse/issues/285))
 
+### Fixed
+
+- `list_tables` returns the tables of `DataLakeCatalog` databases on ClickHouse 25.10 and later. Previously, it returned an empty list without an error, because those versions hide data lake catalogs from `system.tables` by default. A ClickHouse user with `readonly=1` still needs `show_data_lake_catalogs_in_system_tables=1` set for it on the server.
+
 ## 0.10.0 - 2026-12-11
 
 ### Changed

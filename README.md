@@ -57,6 +57,7 @@ With writes enabled, it advertises possible destructive changes even when
     * `tables`: Array of table objects for the current page.
     * `next_page_token`: Pass this single-use value back before it expires to fetch the next page, or `null` when there are no more tables.
     * `total_tables`: Total count of tables that match the supplied filters.
+  * Databases that use the `DataLakeCatalog` engine, such as Iceberg REST, AWS Glue, and Unity Catalog, are included. ClickHouse 25.10 and later hide their tables from `system.tables` by default, so the tool sets `show_data_lake_catalogs_in_system_tables=1` on its own queries. A ClickHouse user with `readonly=1` cannot change settings, so set it to `1` for that user or in its settings profile. Otherwise these databases look empty.
 
 #### Query result byte limits
 
