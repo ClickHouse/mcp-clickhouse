@@ -59,7 +59,42 @@ def _stringify_unsafe_integers(
         active_container_ids.remove(container_id)
 
 
-def _serialize_tool_result_with_simplejson(obj: Any) -> str:
+_JSON_KEY_TYPES = (str, int, float, bool, type(None))
+
+
+def _stringify_unsupported_keys(
+    obj: Any, active_container_ids: Optional[set[int]] = None
+) -> Any:
+    """Return a copy whose dict keys are all valid JSON object keys.
+
+    A ClickHouse Map key can be a date, UUID, IP address, decimal, or tuple.
+    The JSON encoders reject those as object keys, so they are written with
+    str(), the same way default=str writes such values elsewhere in a result.
+    """
+    if not isinstance(obj, (dict, list, tuple)):
+        return obj
+
+    if active_container_ids is None:
+        active_container_ids = set()
+    container_id = id(obj)
+    if container_id in active_container_ids:
+        raise ValueError("Circular reference detected")
+
+    active_container_ids.add(container_id)
+    try:
+        if isinstance(obj, dict):
+            return {
+                key if isinstance(key, _JSON_KEY_TYPES) else str(key): (
+                    _stringify_unsupported_keys(value, active_container_ids)
+                )
+                for key, value in obj.items()
+            }
+        return [_stringify_unsupported_keys(value, active_container_ids) for value in obj]
+    finally:
+        active_container_ids.remove(container_id)
+
+
+def _simplejson_dumps(obj: Any) -> str:
     return simplejson.dumps(
         obj,
         default=str,
@@ -72,8 +107,20 @@ def _serialize_tool_result_with_simplejson(obj: Any) -> str:
     )
 
 
+def _serialize_tool_result_with_simplejson(obj: Any) -> str:
+    try:
+        return _simplejson_dumps(obj)
+    except TypeError:
+        # Only an unsupported dict key raises TypeError, since default=str covers values.
+        return _simplejson_dumps(_stringify_unsupported_keys(obj))
+
+
 def _serialize_tool_result_with_stdlib(obj: Any) -> str:
-    return json.dumps(_stringify_unsafe_integers(obj), default=str, ensure_ascii=False)
+    obj = _stringify_unsafe_integers(obj)
+    try:
+        return json.dumps(obj, default=str, ensure_ascii=False)
+    except TypeError:
+        return json.dumps(_stringify_unsupported_keys(obj), default=str, ensure_ascii=False)
 
 
 # The pure Python simplejson encoder is slower than the stdlib fallback.

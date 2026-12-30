@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - `list_tables` accepts `include_create_table_query`. When `false`, `create_table_query` is `null`, which keeps responses small on schemas with long `DEFAULT` or `MATERIALIZED` expressions. Previously, the full DDL was returned even with `include_detailed_columns=false`. The default stays `true`. ([#285](https://github.com/ClickHouse/mcp-clickhouse/issues/285))
 
+### Fixed
+
+- `run_query` now returns a `Map` whose keys are dates, datetimes, UUIDs, IP addresses, decimals, or tuples. The keys are written as text, the same way those values are written elsewhere in a result. Previously the whole query failed with `keys must be str, int, float, bool or None`.
+
 ## 0.10.0 - 2026-12-11
 
 ### Changed
